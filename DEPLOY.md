@@ -55,10 +55,29 @@ pip install waitress
 
 ### 2.1 Tạo file `.env`
 
+> ⚠️ **Windows Explorer không cho đặt tên file bắt đầu bằng dấu `.`**  
+> Dùng **Command Prompt** hoặc **PowerShell** thay thế:
+
+**Cách 1 — Command Prompt (cmd):**
 ```cmd
 copy C:\inetpub\ldap-server\.env.example C:\inetpub\ldap-server\.env
 notepad C:\inetpub\ldap-server\.env
 ```
+
+**Cách 2 — PowerShell:**
+```powershell
+Copy-Item "C:\inetpub\ldap-server\.env.example" "C:\inetpub\ldap-server\.env"
+notepad "C:\inetpub\ldap-server\.env"
+```
+
+**Cách 3 — Tạo mới bằng Notepad:**
+1. Mở Notepad
+2. Dán nội dung cấu hình vào
+3. **File → Save As**
+4. Chọn thư mục `C:\inetpub\ldap-server\`
+5. Đặt tên: **`.env`** (có dấu chấm ở đầu)
+6. Mục **Save as type**: chọn **All Files (\*.\*)**
+7. Nhấn Save
 
 Chỉnh sửa các giá trị sau (quan trọng cho production):
 
