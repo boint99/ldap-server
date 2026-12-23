@@ -1,125 +1,129 @@
 <#
 .SYNOPSIS
-    Cài đặt AD Password Reset làm Windows Service + cấu hình IIS Reverse Proxy
-    Chạy một lần trên Windows Server 2016
+    Cai dat AD Password Reset lam Windows Service + cau hinh IIS Reverse Proxy
+    Chay mot lan tren Windows Server 2016
 
 .USAGE
     PowerShell -ExecutionPolicy Bypass -File install_service.ps1
 #>
 
-# Tự leo quyền Administrator nếu chưa có
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]"Administrator")) {
-    Write-Host "Yeu cau quyen Administrator — dang tu khoi dong lai voi quyen cao hon..." -ForegroundColor Yellow
-    Start-Process powershell.exe -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`" $args" -Verb RunAs
+# Tu leo quyen Administrator neu chua co
+$currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal   = [Security.Principal.WindowsPrincipal]$currentUser
+$isAdmin     = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin) {
+    Write-Host "Can quyen Administrator - dang tu khoi dong lai..." -ForegroundColor Yellow
+    Start-Process powershell.exe -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`"" -Verb RunAs
     exit
 }
 
 $ErrorActionPreference = "Stop"
 
-# ── Cấu hình đường dẫn ────────────────────────────────────────────────────────
-$BASE_DIR    = "C:\inetpub\ldap-server"
-$APP_DIR     = "$BASE_DIR\ldap"
-$SCRIPTS_DIR = "$BASE_DIR\scripts"
-$ENV_FILE    = "$BASE_DIR\.env"
-$NSSM_DIR    = "C:\tools\nssm\win64"
-$NSSM_EXE   = "$NSSM_DIR\nssm.exe"
+# ==============================================================================
+# CAU HINH DUONG DAN
+# ==============================================================================
+$BASE_DIR     = "C:\Project\ldap-server"
+$APP_DIR      = "$BASE_DIR\ldap"
+$SCRIPTS_DIR  = "$BASE_DIR\scripts"
+$ENV_FILE     = "$BASE_DIR\.env"
+$NSSM_EXE     = "C:\tools\nssm\win64\nssm.exe"
 $SERVICE_NAME = "ADPasswordReset"
-$IIS_SITE_NAME = "ADPasswordReset"
-$IIS_WEBROOT   = "C:\inetpub\pwreset"
-$FLASK_PORT    = 5000
+$IIS_SITE     = "ADPasswordReset"
+$IIS_ROOT     = "C:\inetpub\pwreset"
+$FLASK_PORT   = 5000
+$LOG_DIR      = "$BASE_DIR\logs"
 
-# ── Màu sắc output ────────────────────────────────────────────────────────────
-function Write-Step  { param($msg) Write-Host "`n[STEP] $msg" -ForegroundColor Cyan }
-function Write-Ok    { param($msg) Write-Host "  [OK] $msg"   -ForegroundColor Green }
-function Write-Warn  { param($msg) Write-Host "  [!!] $msg"   -ForegroundColor Yellow }
-function Write-Fail  { param($msg) Write-Host " [ERR] $msg"   -ForegroundColor Red }
+function Write-Step { param($m) Write-Host "`n[STEP] $m" -ForegroundColor Cyan }
+function Write-Ok   { param($m) Write-Host "  [OK] $m"   -ForegroundColor Green }
+function Write-Warn { param($m) Write-Host "  [!!] $m"   -ForegroundColor Yellow }
+function Write-Fail { param($m) Write-Host " [ERR] $m"   -ForegroundColor Red }
 
-# ══════════════════════════════════════════════════════════════════════════════
-# BƯỚC 1 — Kiểm tra điều kiện tiên quyết
-# ══════════════════════════════════════════════════════════════════════════════
-Write-Step "Kiểm tra điều kiện tiên quyết"
+# ==============================================================================
+# BUOC 1 - Kiem tra dieu kien tien quyet
+# ==============================================================================
+Write-Step "BUOC 1 - Kiem tra dieu kien tien quyet"
 
 # Python
 try {
-    $pyVersion = python --version 2>&1
-    Write-Ok "Python: $pyVersion"
+    $py = python --version 2>&1
+    Write-Ok "Python: $py"
 } catch {
-    Write-Fail "Python chưa được cài hoặc chưa thêm vào PATH"
+    Write-Fail "Python chua cai hoac chua them vao PATH"
     exit 1
 }
 
 # waitress
-$waitressCheck = python -c "import waitress; print(waitress.__version__)" 2>&1
+python -c "import waitress" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Write-Warn "waitress chưa cài — đang cài..."
+    Write-Warn "waitress chua cai - dang cai..."
     pip install waitress
-    Write-Ok "Đã cài waitress"
-} else {
-    Write-Ok "waitress: $waitressCheck"
 }
+Write-Ok "waitress san sang"
 
 # File .env
 if (-not (Test-Path $ENV_FILE)) {
-    Write-Fail "Không tìm thấy .env tại $ENV_FILE"
-    Write-Fail "Tạo file trước: copy $BASE_DIR\.env.example $ENV_FILE"
+    Write-Fail "Khong tim thay .env tai: $ENV_FILE"
+    Write-Fail "Tao file truoc: copy $BASE_DIR\.env.example $ENV_FILE"
     exit 1
 }
-Write-Ok "File .env tồn tại"
+Write-Ok "File .env ton tai"
 
-# File start.bat
+# start.bat
 if (-not (Test-Path "$SCRIPTS_DIR\start.bat")) {
-    Write-Fail "Không tìm thấy $SCRIPTS_DIR\start.bat"
+    Write-Fail "Khong tim thay $SCRIPTS_DIR\start.bat"
     exit 1
 }
-Write-Ok "start.bat tồn tại"
+Write-Ok "start.bat ton tai"
 
-# ══════════════════════════════════════════════════════════════════════════════
-# BƯỚC 2 — Đọc .env và set System Environment Variables (toàn máy)
-# ══════════════════════════════════════════════════════════════════════════════
-Write-Step "Đọc .env và set System Environment Variables"
+# ==============================================================================
+# BUOC 2 - Doc .env va set System Environment Variables
+# ==============================================================================
+Write-Step "BUOC 2 - Set System Environment Variables tu .env"
 
-$envVars = @{}
 Get-Content $ENV_FILE | ForEach-Object {
     $line = $_.Trim()
-    if ($line -and -not $line.StartsWith("#")) {
-        $idx = $line.IndexOf("=")
+    if ($line -and ($line[0] -ne '#')) {
+        $idx = $line.IndexOf('=')
         if ($idx -gt 0) {
             $key   = $line.Substring(0, $idx).Trim()
-            $value = $line.Substring($idx + 1).Trim()
-            # Bỏ dấu nháy bao quanh nếu có
-            $value = $value -replace '^[''"]|[''"]$', ''
-            $envVars[$key] = $value
+            $value = $line.Substring($idx + 1).Trim().Trim('"').Trim("'")
+            [System.Environment]::SetEnvironmentVariable($key, $value, 'Machine')
+            if ($key -match 'PASSWORD|SECRET') {
+                Write-Ok "Set $key = ***"
+            } else {
+                Write-Ok "Set $key = $value"
+            }
         }
     }
 }
 
-foreach ($kv in $envVars.GetEnumerator()) {
-    [System.Environment]::SetEnvironmentVariable($kv.Key, $kv.Value, "Machine")
-    Write-Ok "Set $($kv.Key) = $(if ($kv.Key -match 'PASSWORD|SECRET') { '***' } else { $kv.Value })"
-}
-
-# ══════════════════════════════════════════════════════════════════════════════
-# BƯỚC 3 — Cài NSSM Windows Service
-# ══════════════════════════════════════════════════════════════════════════════
-Write-Step "Cài đặt Windows Service qua NSSM"
+# ==============================================================================
+# BUOC 3 - Cai NSSM Windows Service
+# ==============================================================================
+Write-Step "BUOC 3 - Cai Windows Service qua NSSM"
 
 if (-not (Test-Path $NSSM_EXE)) {
-    Write-Warn "NSSM không tìm thấy tại $NSSM_EXE"
-    Write-Warn "Tải NSSM từ https://nssm.cc/download, giải nén vào $NSSM_DIR"
-    Write-Warn "Sau đó chạy lại script này"
+    Write-Fail "NSSM khong tim thay tai: $NSSM_EXE"
+    Write-Fail "Tai tu https://nssm.cc/download, giai nen vao C:\tools\nssm\"
     exit 1
 }
 
-# Dừng + xóa service cũ nếu tồn tại
-$svcExists = Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue
-if ($svcExists) {
-    Write-Warn "Service $SERVICE_NAME đã tồn tại — xóa và cài lại"
+# Xoa service cu neu co
+$svc = Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue
+if ($svc) {
+    Write-Warn "Service da ton tai - xoa va cai lai..."
     Stop-Service -Name $SERVICE_NAME -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 2
     & $NSSM_EXE remove $SERVICE_NAME confirm
 }
 
-# Đăng ký service mới
+# Tao thu muc log
+if (-not (Test-Path $LOG_DIR)) {
+    New-Item -ItemType Directory -Path $LOG_DIR -Force | Out-Null
+}
+
+# Dang ky service moi
 & $NSSM_EXE install $SERVICE_NAME "C:\Windows\System32\cmd.exe"
 & $NSSM_EXE set $SERVICE_NAME AppParameters "/c `"$SCRIPTS_DIR\start.bat`""
 & $NSSM_EXE set $SERVICE_NAME AppDirectory $APP_DIR
@@ -127,168 +131,130 @@ if ($svcExists) {
 & $NSSM_EXE set $SERVICE_NAME Description "Self-service AD password reset - ACT Telecommunications"
 & $NSSM_EXE set $SERVICE_NAME Start SERVICE_AUTO_START
 & $NSSM_EXE set $SERVICE_NAME ObjectName LocalSystem
-
-# Log file
-$logDir = "$BASE_DIR\logs"
-if (-not (Test-Path $logDir)) { New-Item -ItemType Directory -Path $logDir -Force | Out-Null }
-& $NSSM_EXE set $SERVICE_NAME AppStdout "$logDir\service_stdout.log"
-& $NSSM_EXE set $SERVICE_NAME AppStderr "$logDir\service_stderr.log"
+& $NSSM_EXE set $SERVICE_NAME AppStdout "$LOG_DIR\stdout.log"
+& $NSSM_EXE set $SERVICE_NAME AppStderr "$LOG_DIR\stderr.log"
 & $NSSM_EXE set $SERVICE_NAME AppRotateFiles 1
 & $NSSM_EXE set $SERVICE_NAME AppRotateBytes 10485760
 
-# Khởi động service
+# Khoi dong service
+Write-Warn "Dang khoi dong service..."
 Start-Service -Name $SERVICE_NAME
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 4
 
 $svc = Get-Service -Name $SERVICE_NAME
-if ($svc.Status -eq "Running") {
-    Write-Ok "Service $SERVICE_NAME đang chạy"
+if ($svc.Status -eq 'Running') {
+    Write-Ok "Service dang chay"
 } else {
-    Write-Fail "Service không khởi động được — xem log tại $logDir"
+    Write-Fail "Service khong khoi dong duoc - xem log tai $LOG_DIR"
     exit 1
 }
 
-# Kiểm tra Flask phản hồi
+# Kiem tra Flask
 Start-Sleep -Seconds 2
 try {
     $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$FLASK_PORT/api/health" -UseBasicParsing -TimeoutSec 10
-    Write-Ok "Flask phản hồi: $($resp.StatusCode) — $($resp.Content)"
+    Write-Ok "Flask phan hoi OK: $($resp.StatusCode)"
 } catch {
-    Write-Warn "Flask chưa phản hồi (có thể đang khởi động) — kiểm tra sau: curl http://127.0.0.1:$FLASK_PORT/api/health"
+    Write-Warn "Flask chua phan hoi - kiem tra sau: curl http://127.0.0.1:$FLASK_PORT/api/health"
 }
 
-# ══════════════════════════════════════════════════════════════════════════════
-# BƯỚC 4 — Cài IIS + ARR + Reverse Proxy
-# ══════════════════════════════════════════════════════════════════════════════
-Write-Step "Cài đặt IIS và cấu hình Reverse Proxy"
+# ==============================================================================
+# BUOC 4 - Cau hinh IIS Reverse Proxy
+# ==============================================================================
+Write-Step "BUOC 4 - Cau hinh IIS Reverse Proxy"
 
-# Bật IIS nếu chưa có
-$iisFeature = Get-WindowsFeature -Name Web-Server
-if (-not $iisFeature.Installed) {
-    Write-Warn "IIS chưa được cài — đang cài..."
-    Install-WindowsFeature -Name Web-Server, Web-CGI, Web-Url-Auth -IncludeManagementTools
-    Write-Ok "Đã cài IIS"
+# Bat IIS neu chua co
+$iis = Get-WindowsFeature -Name Web-Server -ErrorAction SilentlyContinue
+if ($iis -and (-not $iis.Installed)) {
+    Write-Warn "IIS chua cai - dang cai..."
+    Install-WindowsFeature -Name Web-Server, Web-CGI -IncludeManagementTools
+    Write-Ok "Da cai IIS"
 } else {
-    Write-Ok "IIS đã được cài"
+    Write-Ok "IIS da san sang"
 }
 
-# Kiểm tra ARR (Application Request Routing)
+# Import module WebAdministration
+Import-Module WebAdministration -ErrorAction SilentlyContinue
+
+# Kiem tra ARR
 $arrCheck = Get-WebConfiguration "system.webServer/proxy" -PSPath "MACHINE/WEBROOT/APPHOST" -ErrorAction SilentlyContinue
 if (-not $arrCheck) {
-    Write-Warn "ARR (Application Request Routing) chưa được cài."
-    Write-Warn "Tải và cài từ: https://www.iis.net/downloads/microsoft/application-request-routing"
-    Write-Warn "Sau đó chạy lại script này."
+    Write-Warn "ARR chua cai - tai tu: https://www.iis.net/downloads/microsoft/application-request-routing"
+    Write-Warn "Sau khi cai ARR xong, chay lai script nay."
     exit 1
 }
 
-# Bật proxy trong ARR
-Set-WebConfiguration "system.webServer/proxy" -PSPath "MACHINE/WEBROOT/APPHOST" `
-    -Value @{enabled=$true} -ErrorAction SilentlyContinue
-Write-Ok "Đã bật ARR proxy"
+# Bat proxy ARR
+Set-WebConfiguration "system.webServer/proxy" -PSPath "MACHINE/WEBROOT/APPHOST" -Value @{enabled=$true} -ErrorAction SilentlyContinue
+Write-Ok "ARR proxy da bat"
 
-# Tạo thư mục web root IIS
-if (-not (Test-Path $IIS_WEBROOT)) {
-    New-Item -ItemType Directory -Path $IIS_WEBROOT -Force | Out-Null
+# Tao thu muc web root
+if (-not (Test-Path $IIS_ROOT)) {
+    New-Item -ItemType Directory -Path $IIS_ROOT -Force | Out-Null
 }
 
-# Xóa site cũ nếu tồn tại
-Import-Module WebAdministration -ErrorAction SilentlyContinue
-$existingSite = Get-Website -Name $IIS_SITE_NAME -ErrorAction SilentlyContinue
-if ($existingSite) {
-    Remove-Website -Name $IIS_SITE_NAME
-    Write-Warn "Đã xóa site IIS cũ: $IIS_SITE_NAME"
+# Xoa IIS site cu
+$oldSite = Get-Website -Name $IIS_SITE -ErrorAction SilentlyContinue
+if ($oldSite) {
+    Remove-Website -Name $IIS_SITE
+    Write-Warn "Da xoa site IIS cu: $IIS_SITE"
 }
 
-# Tạo site mới
-New-Website -Name $IIS_SITE_NAME -Port 80 -PhysicalPath $IIS_WEBROOT -Force | Out-Null
-Write-Ok "Đã tạo IIS site: $IIS_SITE_NAME trên port 80"
+# Tao IIS site moi tren port 80
+New-Website -Name $IIS_SITE -Port 80 -PhysicalPath $IIS_ROOT -Force | Out-Null
+Write-Ok "Da tao IIS site: $IIS_SITE tren port 80"
 
-# Viết web.config reverse proxy
-$webConfig = @"
-<?xml version="1.0" encoding="UTF-8"?>
-<configuration>
-  <system.webServer>
-    <rewrite>
-      <rules>
-        <rule name="HTTP to HTTPS" stopProcessing="true">
-          <match url="(.*)" />
-          <conditions>
-            <add input="{HTTPS}" pattern="^OFF$" />
-          </conditions>
-          <action type="Redirect" url="https://{HTTP_HOST}/{R:1}" redirectType="Permanent" />
-        </rule>
-        <rule name="Proxy to Flask" stopProcessing="true">
-          <match url="(.*)" />
-          <action type="Rewrite" url="http://127.0.0.1:$FLASK_PORT/{R:1}" />
-        </rule>
-      </rules>
-    </rewrite>
-    <security>
-      <requestFiltering>
-        <requestLimits maxAllowedContentLength="1048576" />
-      </requestFiltering>
-    </security>
-    <httpErrors existingResponse="PassThrough" />
-  </system.webServer>
-</configuration>
-"@
+# Viet web.config
+$webCfg = '<?xml version="1.0" encoding="UTF-8"?>' + "`r`n"
+$webCfg += '<configuration><system.webServer><rewrite><rules>' + "`r`n"
+$webCfg += '  <rule name="Proxy to Flask" stopProcessing="true">' + "`r`n"
+$webCfg += '    <match url="(.*)" />' + "`r`n"
+$webCfg += "    <action type=`"Rewrite`" url=`"http://127.0.0.1:$FLASK_PORT/{R:1}`" />" + "`r`n"
+$webCfg += '  </rule>' + "`r`n"
+$webCfg += '</rules></rewrite>' + "`r`n"
+$webCfg += '<httpErrors existingResponse="PassThrough" />' + "`r`n"
+$webCfg += '</system.webServer></configuration>'
 
-$webConfig | Out-File -FilePath "$IIS_WEBROOT\web.config" -Encoding UTF8
-Write-Ok "Đã tạo web.config tại $IIS_WEBROOT"
+[System.IO.File]::WriteAllText("$IIS_ROOT\web.config", $webCfg, [System.Text.Encoding]::UTF8)
+Write-Ok "Da tao web.config tai $IIS_ROOT"
 
-# Khởi động lại IIS
-iisreset /restart | Out-Null
-Write-Ok "Đã restart IIS"
+iisreset /restart 2>&1 | Out-Null
+Write-Ok "Da restart IIS"
 
-# ══════════════════════════════════════════════════════════════════════════════
-# BƯỚC 5 — Cấu hình Firewall
-# ══════════════════════════════════════════════════════════════════════════════
-Write-Step "Cấu hình Windows Firewall"
+# ==============================================================================
+# BUOC 5 - Firewall
+# ==============================================================================
+Write-Step "BUOC 5 - Cau hinh Firewall"
 
-# Mở port 80 HTTP
-$rule80 = Get-NetFirewallRule -DisplayName "AD Password Reset HTTP" -ErrorAction SilentlyContinue
-if (-not $rule80) {
-    New-NetFirewallRule -DisplayName "AD Password Reset HTTP" `
-        -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow | Out-Null
-    Write-Ok "Đã mở firewall port 80 (HTTP)"
-} else {
-    Write-Ok "Firewall port 80 đã mở"
-}
+$fw80 = Get-NetFirewallRule -DisplayName "AD PwReset HTTP" -ErrorAction SilentlyContinue
+if (-not $fw80) {
+    New-NetFirewallRule -DisplayName "AD PwReset HTTP" -Direction Inbound -Protocol TCP -LocalPort 80 -Action Allow | Out-Null
+    Write-Ok "Mo port 80"
+} else { Write-Ok "Port 80 da mo" }
 
-# Mở port 443 HTTPS
-$rule443 = Get-NetFirewallRule -DisplayName "AD Password Reset HTTPS" -ErrorAction SilentlyContinue
-if (-not $rule443) {
-    New-NetFirewallRule -DisplayName "AD Password Reset HTTPS" `
-        -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow | Out-Null
-    Write-Ok "Đã mở firewall port 443 (HTTPS)"
-} else {
-    Write-Ok "Firewall port 443 đã mở"
-}
+$fw443 = Get-NetFirewallRule -DisplayName "AD PwReset HTTPS" -ErrorAction SilentlyContinue
+if (-not $fw443) {
+    New-NetFirewallRule -DisplayName "AD PwReset HTTPS" -Direction Inbound -Protocol TCP -LocalPort 443 -Action Allow | Out-Null
+    Write-Ok "Mo port 443"
+} else { Write-Ok "Port 443 da mo" }
 
-# Chặn truy cập trực tiếp vào Flask từ bên ngoài
-$rule5000 = Get-NetFirewallRule -DisplayName "Block Flask Direct" -ErrorAction SilentlyContinue
-if (-not $rule5000) {
-    New-NetFirewallRule -DisplayName "Block Flask Direct" `
-        -Direction Inbound -Protocol TCP -LocalPort $FLASK_PORT `
-        -RemoteAddress Any -Action Block | Out-Null
-    Write-Ok "Đã chặn truy cập trực tiếp port $FLASK_PORT từ ngoài"
-} else {
-    Write-Ok "Đã có rule chặn port $FLASK_PORT"
-}
+$fw5k = Get-NetFirewallRule -DisplayName "Block Flask Direct" -ErrorAction SilentlyContinue
+if (-not $fw5k) {
+    New-NetFirewallRule -DisplayName "Block Flask Direct" -Direction Inbound -Protocol TCP -LocalPort $FLASK_PORT -Action Block | Out-Null
+    Write-Ok "Chan port $FLASK_PORT tu ngoai"
+} else { Write-Ok "Port $FLASK_PORT da chan" }
 
-# ══════════════════════════════════════════════════════════════════════════════
-# HOÀN THÀNH
-# ══════════════════════════════════════════════════════════════════════════════
+# ==============================================================================
+# HOAN THANH
+# ==============================================================================
 Write-Host ""
-Write-Host "════════════════════════════════════════════════════" -ForegroundColor Green
-Write-Host "  Cài đặt hoàn tất!" -ForegroundColor Green
-Write-Host "════════════════════════════════════════════════════" -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor Green
+Write-Host "  Cai dat hoan tat!" -ForegroundColor Green
+Write-Host "============================================================" -ForegroundColor Green
+Write-Host "  Truy cap:       http://<IP-Server>"        -ForegroundColor White
+Write-Host "  Kiem tra Flask: curl http://127.0.0.1:$FLASK_PORT/api/health" -ForegroundColor White
+Write-Host "  Xem log:        $LOG_DIR\"                  -ForegroundColor White
+Write-Host "  Quan ly svc:    .\manage_service.ps1 status" -ForegroundColor White
 Write-Host ""
-Write-Host "  Truy cập thử:   http://<IP-Server>" -ForegroundColor White
-Write-Host "  Kiểm tra Flask: curl http://127.0.0.1:$FLASK_PORT/api/health" -ForegroundColor White
-Write-Host "  Xem log:        $logDir\" -ForegroundColor White
-Write-Host "  Quản lý svc:    sc query $SERVICE_NAME" -ForegroundColor White
-Write-Host ""
-Write-Host "  Tiếp theo: Cài chứng chỉ SSL và bind HTTPS vào IIS" -ForegroundColor Yellow
-Write-Host "  Xem hướng dẫn: DEPLOY.md > Bước 4.5" -ForegroundColor Yellow
+Write-Host "  Tiep theo: Cai chung chi SSL va bind HTTPS vao IIS" -ForegroundColor Yellow
 Write-Host ""

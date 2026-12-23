@@ -7,9 +7,13 @@
     PowerShell -ExecutionPolicy Bypass -File manage_service.ps1 logs
 #>
 
-# Tự leo quyền Administrator nếu chưa có (cần cho start/stop/restart)
-if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]"Administrator")) {
-    Write-Host "Yeu cau quyen Administrator — dang tu khoi dong lai voi quyen cao hon..." -ForegroundColor Yellow
+# Tu leo quyen Administrator neu chua co
+$currentUser = [Security.Principal.WindowsIdentity]::GetCurrent()
+$principal   = [Security.Principal.WindowsPrincipal]$currentUser
+$isAdmin     = $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+if (-not $isAdmin) {
+    Write-Host "Can quyen Administrator - dang tu khoi dong lai..." -ForegroundColor Yellow
     Start-Process powershell.exe -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`" $args" -Verb RunAs
     exit
 }
