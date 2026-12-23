@@ -1,12 +1,18 @@
-#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Quản lý AD Password Reset Service: start | stop | restart | status | logs
 
 .USAGE
-    PowerShell -File manage_service.ps1 restart
-    PowerShell -File manage_service.ps1 logs
+    PowerShell -ExecutionPolicy Bypass -File manage_service.ps1 restart
+    PowerShell -ExecutionPolicy Bypass -File manage_service.ps1 logs
 #>
+
+# Tự leo quyền Administrator nếu chưa có (cần cho start/stop/restart)
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]"Administrator")) {
+    Write-Host "Yeu cau quyen Administrator — dang tu khoi dong lai voi quyen cao hon..." -ForegroundColor Yellow
+    Start-Process powershell.exe -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`" $args" -Verb RunAs
+    exit
+}
 
 $SERVICE_NAME = "ADPasswordReset"
 $LOG_DIR      = "C:\inetpub\ldap-server\logs"

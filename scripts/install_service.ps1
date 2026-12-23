@@ -1,12 +1,18 @@
-#Requires -RunAsAdministrator
 <#
 .SYNOPSIS
     Cài đặt AD Password Reset làm Windows Service + cấu hình IIS Reverse Proxy
-    Chạy một lần trên Windows Server 2016 với quyền Administrator
+    Chạy một lần trên Windows Server 2016
 
 .USAGE
     PowerShell -ExecutionPolicy Bypass -File install_service.ps1
 #>
+
+# Tự leo quyền Administrator nếu chưa có
+if (-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]"Administrator")) {
+    Write-Host "Yeu cau quyen Administrator — dang tu khoi dong lai voi quyen cao hon..." -ForegroundColor Yellow
+    Start-Process powershell.exe -ArgumentList "-ExecutionPolicy Bypass -File `"$PSCommandPath`" $args" -Verb RunAs
+    exit
+}
 
 $ErrorActionPreference = "Stop"
 
