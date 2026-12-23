@@ -1,0 +1,1127 @@
+<!doctype html>
+<html lang="vi">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Reset Mật Khẩu AD</title>
+    <style>
+      :root {
+        --bg: #ffffff;
+        --card: #f9fafb;
+        --primary: #1a56db;
+        --primary-h: #1e429f;
+        --accent: #1a56db;
+        --success: #057a55;
+        --success-bg: #def7ec;
+        --warn: #92400e;
+        --warn-bg: #fef3c7;
+        --error: #9b1c1c;
+        --error-bg: #fde8e8;
+        --text: #111928;
+        --muted: #6b7280;
+        --border: #1a56db;
+        --input-bg: #ffffff;
+        --step-done: #10b981;
+        --r: 10px;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --bg: #111928;
+          --card: #1f2937;
+          --text: #f9fafb;
+          --muted: #9ca3af;
+          --border: #374151;
+          --input-bg: #374151;
+          --success: #31c48d;
+          --success-bg: #014737;
+          --warn: #fbbf24;
+          --warn-bg: #78350f;
+          --error: #f98080;
+          --error-bg: #771d1d;
+        }
+      }
+      :root[data-theme="dark"] {
+        --bg: #111928;
+        --card: #1f2937;
+        --text: #f9fafb;
+        --muted: #9ca3af;
+        --border: #374151;
+        --input-bg: #374151;
+        --success: #31c48d;
+        --success-bg: #014737;
+        --warn: #fbbf24;
+        --warn-bg: #78350f;
+        --error: #f98080;
+        --error-bg: #771d1d;
+      }
+      *,
+      *::before,
+      *::after {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        font-family:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        background: url("images/background.jpg") center/cover no-repeat fixed;
+        color: var(--text);
+        min-height: 100vh;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 16px;
+      }
+      .card {
+        background: #ffffff;
+        color: #111928;
+        border-radius: var(--r);
+        box-shadow: 0 8px 40px rgba(0, 0, 0, 0.18);
+        width: 100%;
+        max-width: 460px;
+        padding: 36px 32px;
+      }
+      .hdr {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 28px;
+      }
+      .logo {
+        height: 48px;
+        width: auto;
+        flex-shrink: 0;
+        object-fit: contain;
+      }
+      .hdr h1 {
+        font-size: 1.2rem;
+        font-weight: 700;
+        line-height: 1.3;
+      }
+      .hdr p {
+        font-size: 0.82rem;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .steps {
+        display: flex;
+        align-items: center;
+        margin-bottom: 28px;
+      }
+      .step {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        flex: 1;
+        position: relative;
+      }
+      .step:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        top: 14px;
+        left: 50%;
+        width: 100%;
+        height: 2px;
+        background: var(--border);
+        z-index: 0;
+      }
+      .step.done::after {
+        background: var(--step-done);
+      }
+      .step-num {
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        border: 2px solid var(--border);
+        background: var(--card);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 0.8rem;
+        font-weight: 700;
+        color: var(--muted);
+        position: relative;
+        z-index: 1;
+        transition: all 0.3s;
+      }
+      .step.active .step-num {
+        border-color: var(--primary);
+        background: var(--primary);
+        color: #fff;
+      }
+      .step.done .step-num {
+        border-color: var(--step-done);
+        background: var(--step-done);
+        color: #fff;
+      }
+      .step-label {
+        font-size: 0.72rem;
+        color: var(--muted);
+        margin-top: 6px;
+        white-space: nowrap;
+      }
+      .step.active .step-label {
+        color: var(--primary);
+        font-weight: 600;
+      }
+      .step.done .step-label {
+        color: var(--step-done);
+      }
+      .pane {
+        display: none;
+      }
+      .pane.active {
+        display: block;
+      }
+      .fg {
+        margin-bottom: 18px;
+      }
+      label {
+        display: block;
+        font-size: 0.85rem;
+        font-weight: 600;
+        margin-bottom: 6px;
+      }
+      label.label-with-icon {
+        display: flex;
+        align-items: center;
+        gap: 0;
+      }
+      .iw {
+        position: relative;
+      }
+      input[type="text"],
+      input[type="password"],
+      input[type="tel"] {
+        width: 100%;
+        padding: 10px 42px 10px 12px;
+        border: 1.5px solid var(--border);
+        border-radius: 7px;
+        background: var(--input-bg);
+        color: var(--text);
+        font-size: 0.95rem;
+        outline: none;
+        transition: border-color 0.15s;
+      }
+      input:focus {
+        border-color: var(--primary);
+        border-width: 2px;
+        box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.18);
+      }
+      input[type="tel"] {
+        letter-spacing: 6px;
+        font-size: 1.3rem;
+        text-align: center;
+        padding: 12px;
+      }
+      .toggle-pw {
+        position: absolute;
+        right: 10px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: none;
+        border: none;
+        cursor: pointer;
+        color: var(--muted);
+        display: flex;
+        padding: 2px;
+      }
+      .toggle-pw:hover {
+        color: var(--text);
+      }
+      .toggle-pw svg {
+        width: 18px;
+        height: 18px;
+      }
+      .chip {
+        display: none;
+        align-items: center;
+        gap: 5px;
+        margin-top: 6px;
+        font-size: 0.8rem;
+        color: var(--success);
+      }
+      .chip.on {
+        display: flex;
+      }
+      .chip svg {
+        width: 14px;
+        height: 14px;
+        fill: currentColor;
+      }
+      .sb-wrap {
+        margin-top: 8px;
+      }
+      .sb {
+        height: 4px;
+        border-radius: 4px;
+        background: var(--border);
+        overflow: hidden;
+      }
+      .sf {
+        height: 100%;
+        border-radius: 4px;
+        transition:
+          width 0.25s,
+          background 0.25s;
+        width: 0;
+      }
+      .s0 {
+        width: 0;
+        background: transparent;
+      }
+      .s1 {
+        width: 25%;
+        background: #ef4444;
+      }
+      .s2 {
+        width: 50%;
+        background: #f59e0b;
+      }
+      .s3 {
+        width: 75%;
+        background: #3b82f6;
+      }
+      .s4 {
+        width: 100%;
+        background: #10b981;
+      }
+      .sl {
+        font-size: 0.75rem;
+        margin-top: 4px;
+        color: var(--muted);
+      }
+      .mh {
+        font-size: 0.78rem;
+        margin-top: 5px;
+        min-height: 16px;
+      }
+      .pw-hint {
+        background: color-mix(in srgb, var(--accent) 10%, transparent);
+        border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
+        border-radius: 8px;
+        padding: 10px 14px;
+        margin-bottom: 16px;
+        font-size: 0.8rem;
+        color: var(--text);
+      }
+      .pw-hint-title {
+        font-weight: 600;
+        margin-bottom: 6px;
+        color: var(--accent);
+      }
+      .pw-hint ul {
+        margin: 0;
+        padding-left: 18px;
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+      .pw-hint code {
+        background: color-mix(in srgb, var(--accent) 15%, transparent);
+        border-radius: 3px;
+        padding: 0 4px;
+        font-size: 0.78rem;
+      }
+      /* Nút ? bên cạnh label */
+      .pw-rule-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        border: 2px solid #fff;
+        outline: 2px solid var(--accent);
+        background: var(--accent);
+        color: #fff;
+        font-size: 0.7rem;
+        font-weight: 700;
+        cursor: pointer;
+        line-height: 1;
+        padding: 0;
+        transition: opacity 0.15s;
+      }
+      .pw-rule-btn:hover {
+        opacity: 0.85;
+      }
+      /* Wrapper tooltip */
+      .pw-rule-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        vertical-align: middle;
+        margin-left: 6px;
+      }
+      /* Popup tooltip (hover) */
+      .pw-rule-popup {
+        display: none;
+        position: absolute;
+        left: 26px;
+        top: 50%;
+        transform: translateY(-50%);
+        background: #fff;
+        border-radius: 10px;
+        width: min(380px, 80vw);
+        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.22);
+        overflow: hidden;
+        z-index: 200;
+        white-space: normal;
+        pointer-events: none;
+      }
+      .pw-rule-wrap:hover .pw-rule-popup,
+      .pw-rule-wrap:focus-within .pw-rule-popup {
+        display: block;
+        pointer-events: auto;
+      }
+      /* Mũi tên nhỏ bên trái */
+      .pw-rule-popup::before {
+        content: "";
+        position: absolute;
+        left: -7px;
+        top: 50%;
+        transform: translateY(-50%);
+        border: 7px solid transparent;
+        border-right-color: var(--accent);
+        border-left: none;
+      }
+      .pw-rule-header {
+        display: flex;
+        align-items: center;
+        background: var(--accent);
+        color: #fff;
+        font-weight: 700;
+        font-size: 0.9rem;
+        padding: 9px 14px;
+      }
+      .pw-rule-list {
+        margin: 0;
+        padding: 12px 16px 12px 30px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        font-size: 0.8rem;
+        color: #333;
+        list-style: disc;
+      }
+      .pw-rule-list code {
+        background: #f1f1f1;
+        border-radius: 3px;
+        padding: 0 4px;
+        font-size: 0.75rem;
+        word-break: break-all;
+      }
+      @media (prefers-color-scheme: dark) {
+        .pw-rule-popup {
+          background: #1e1e1e;
+        }
+        .pw-rule-list {
+          color: #ddd;
+        }
+        .pw-rule-list code {
+          background: #2a2a2a;
+          color: #e2e2e2;
+        }
+      }
+      @media (max-width: 520px) {
+        .pw-rule-popup {
+          left: auto;
+          right: 0;
+          top: 26px;
+          transform: none;
+          width: min(340px, 90vw);
+        }
+        .pw-rule-popup::before {
+          display: none;
+        }
+      }
+      .mok {
+        color: var(--success);
+      }
+      .merr {
+        color: var(--error);
+      }
+      .otp-info {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        margin-bottom: 12px;
+        font-size: 0.82rem;
+        color: var(--muted);
+      }
+      .countdown {
+        font-weight: 700;
+        font-size: 0.95rem;
+        color: var(--primary);
+      }
+      .countdown.urgent {
+        color: #ef4444;
+      }
+      .resend-btn {
+        background: none;
+        border: none;
+        cursor: pointer;
+        color: var(--primary);
+        font-size: 0.82rem;
+        text-decoration: underline;
+        padding: 0;
+      }
+      .resend-btn:disabled {
+        color: var(--muted);
+        cursor: not-allowed;
+        text-decoration: none;
+      }
+      .otp-sent-to {
+        background: var(--warn-bg);
+        color: var(--warn);
+        padding: 10px 14px;
+        border-radius: 7px;
+        font-size: 0.85rem;
+        margin-bottom: 16px;
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .otp-sent-to svg {
+        width: 16px;
+        height: 16px;
+        fill: currentColor;
+        flex-shrink: 0;
+      }
+      .btn {
+        width: 100%;
+        padding: 11px;
+        background: var(--primary);
+        color: #fff;
+        border: none;
+        border-radius: 7px;
+        font-size: 0.97rem;
+        font-weight: 600;
+        cursor: pointer;
+        transition:
+          background 0.15s,
+          opacity 0.15s;
+        margin-top: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+      }
+      .btn:hover:not(:disabled) {
+        background: var(--primary-h);
+      }
+      .btn:disabled {
+        opacity: 0.6;
+        cursor: not-allowed;
+      }
+      .btn.secondary {
+        background: transparent;
+        color: var(--primary);
+        border: 1.5px solid var(--primary);
+        margin-top: 10px;
+      }
+      .btn.secondary:hover:not(:disabled) {
+        background: var(--primary);
+        color: #fff;
+      }
+      .spin {
+        display: none;
+        width: 18px;
+        height: 18px;
+        border: 2.5px solid rgba(255, 255, 255, 0.4);
+        border-top-color: #fff;
+        border-radius: 50%;
+        animation: sp 0.7s linear infinite;
+      }
+      @keyframes sp {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      .alert {
+        display: none;
+        padding: 12px 14px;
+        border-radius: 7px;
+        font-size: 0.88rem;
+        margin-top: 14px;
+        line-height: 1.5;
+        gap: 8px;
+      }
+      .alert.ok {
+        display: flex;
+        background: var(--success-bg);
+        color: var(--success);
+      }
+      .alert.err {
+        display: flex;
+        background: var(--error-bg);
+        color: var(--error);
+      }
+      .alert svg {
+        width: 18px;
+        height: 18px;
+        fill: currentColor;
+        flex-shrink: 0;
+        margin-top: 1px;
+      }
+      .footer {
+        text-align: center;
+        font-size: 0.75rem;
+        color: var(--muted);
+        margin-top: 22px;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="card">
+      <div class="hdr">
+        <img src="images/logo.png" alt="ACT Logo" class="logo" />
+        <div>
+          <h1>Reset Mật Khẩu</h1>
+          <p>Active Directory</p>
+        </div>
+      </div>
+
+      <div class="steps">
+        <div class="step active" id="si1">
+          <div class="step-num">1</div>
+          <div class="step-label">Tài khoản</div>
+        </div>
+        <div class="step" id="si2">
+          <div class="step-num">2</div>
+          <div class="step-label">Xác thực OTP</div>
+        </div>
+        <div class="step" id="si3">
+          <div class="step-num">3</div>
+          <div class="step-label">Mật khẩu mới</div>
+        </div>
+      </div>
+
+      <!-- Bước 1 -->
+      <div class="pane active" id="pane1">
+        <div class="fg">
+          <label for="username">Tên đăng nhập</label>
+          <div class="iw">
+            <input
+              type="text"
+              id="username"
+              placeholder="vd: nguyen.van.a"
+              autocomplete="username"
+              spellcheck="false"
+            />
+          </div>
+          <div class="chip" id="userChip">
+            <svg viewBox="0 0 20 20">
+              <path
+                fill-rule="evenodd"
+                d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16zm3.707-9.293a1 1 0 0 0-1.414-1.414L9 10.586 7.707 9.293a1 1 0 0 0-1.414 1.414l2 2a1 1 0 0 0 1.414 0l4-4z"
+                clip-rule="evenodd"
+              />
+            </svg>
+            <span id="userInfo"></span>
+          </div>
+        </div>
+
+        <button class="btn" id="sendOtpBtn" disabled>
+          <div class="spin" id="spin1"></div>
+          <span id="sendOtpTxt">Gửi mã OTP</span>
+        </button>
+        <div class="alert" id="alert1">
+          <svg id="ai1" viewBox="0 0 20 20"></svg><span id="am1"></span>
+        </div>
+      </div>
+
+      <!-- Bước 2 -->
+      <div class="pane" id="pane2">
+        <div class="otp-sent-to" id="otpSentInfo">
+          <svg viewBox="0 0 20 20">
+            <path
+              d="M2.003 5.884L10 9.882l7.997-3.998A2 2 0 0 0 16 4H4a2 2 0 0 0-1.997 1.884z"
+            />
+            <path
+              d="M18 8.118l-8 4-8-4V14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.118z"
+            />
+          </svg>
+          <span id="otpSentMsg">Mã OTP đã gửi đến email của bạn</span>
+        </div>
+        <div class="otp-info">
+          <span
+            >Mã hết hạn sau:
+            <span class="countdown" id="countdown">5:00</span></span
+          >
+          <button class="resend-btn" id="resendBtn" disabled>Gửi lại</button>
+        </div>
+        <div class="fg">
+          <label for="otpInput">Nhập mã OTP (6 chữ số)</label>
+          <input
+            type="tel"
+            id="otpInput"
+            maxlength="6"
+            placeholder="000000"
+            autocomplete="one-time-code"
+            inputmode="numeric"
+          />
+        </div>
+        <button class="btn" id="verifyOtpBtn">
+          <div class="spin" id="spin2"></div>
+          <span id="verifyOtpTxt">Xác nhận OTP</span>
+        </button>
+        <div class="alert" id="alert2">
+          <svg id="ai2" viewBox="0 0 20 20"></svg><span id="am2"></span>
+        </div>
+      </div>
+
+      <!-- Bước 3 -->
+      <div class="pane" id="pane3">
+        <div class="fg">
+          <label for="newPw" class="label-with-icon"
+            >Mật khẩu mới
+            <span class="pw-rule-wrap">
+              <button
+                type="button"
+                class="pw-rule-btn"
+                tabindex="0"
+                aria-label="Quy tắc mật khẩu"
+              >
+                ?
+              </button>
+              <div class="pw-rule-popup" role="tooltip">
+                <div class="pw-rule-header">Quy tắc đặt mật khẩu:</div>
+                <ul class="pw-rule-list">
+                  <li>
+                    Phải chứa chữ <strong>HOA</strong>, chữ thường,
+                    <strong>số</strong> và ký tự đặc biệt:<br /><code
+                      >~!@#$%^&amp;*()_+`-={}[]:;"'&lt;&gt;?/</code
+                    >
+                  </li>
+                  <li>Độ dài tối thiểu là <strong>8</strong></li>
+                  <li>
+                    Không chứa tên tài khoản và các mẫu dễ đoán:
+                    <code>123, 456, 789, abc, 369, 741, 852</code>…
+                  </li>
+                  <li>
+                    Không chứa cụm phổ biến:
+                    <code
+                      >qwerty, password, passw0rd, abc123, iloveyou, 123123,
+                      696969</code
+                    >…
+                  </li>
+                  <li>
+                    Không chứa thông tin cá nhân: tên đăng nhập, email, họ &amp;
+                    tên
+                  </li>
+                  <li>
+                    Không chứa dãy <strong>5+ ký tự</strong> liên tiếp:
+                    <code>12345, 54321, 67890, abcde</code>…
+                  </li>
+                  <li>Ví dụ đúng: <code>1Qaz@123</code></li>
+                </ul>
+              </div>
+            </span>
+          </label>
+          <div class="iw">
+            <input
+              type="password"
+              id="newPw"
+              placeholder="Nhập mật khẩu mới"
+              autocomplete="new-password"
+            />
+            <button type="button" class="toggle-pw" data-t="newPw">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+          <div class="sb-wrap">
+            <div class="sb"><div class="sf" id="sf"></div></div>
+            <div class="sl" id="sl"></div>
+          </div>
+        </div>
+        <div class="fg">
+          <label for="confirmPw">Xác nhận mật khẩu</label>
+          <div class="iw">
+            <input
+              type="password"
+              id="confirmPw"
+              placeholder="Nhập lại mật khẩu"
+              autocomplete="new-password"
+            />
+            <button type="button" class="toggle-pw" data-t="confirmPw">
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            </button>
+          </div>
+          <div class="mh" id="mh"></div>
+        </div>
+        <button class="btn" id="resetBtn">
+          <div class="spin" id="spin3"></div>
+          <span id="resetTxt">Reset Mật Khẩu</span>
+        </button>
+        <div class="alert" id="alert3">
+          <svg id="ai3" viewBox="0 0 20 20"></svg><span id="am3"></span>
+        </div>
+      </div>
+    </div>
+
+    <script>
+      const API = "http://localhost:5000";
+      let state = { username: "", otp: "" };
+      let countdownTimer = null,
+        resendCooldown = null;
+
+      const ICO_OK =
+        '<path fill-rule="evenodd" d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16zm3.707-9.293a1 1 0 0 0-1.414-1.414L9 10.586 7.707 9.293a1 1 0 0 0-1.414 1.414l2 2a1 1 0 0 0 1.414 0l4-4z" clip-rule="evenodd"/>';
+      const ICO_ERR =
+        '<path fill-rule="evenodd" d="M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0zm-7 4a1 1 0 1 1-2 0 1 1 0 0 1 2 0zm-1-9a1 1 0 0 0-1 1v4a1 1 0 1 0 2 0V6a1 1 0 0 0-1-1z" clip-rule="evenodd"/>';
+      const CHECK =
+        '<svg width="14" height="14" fill="white" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M16.707 5.293a1 1 0 0 1 0 1.414l-8 8a1 1 0 0 1-1.414 0l-4-4a1 1 0 0 1 1.414-1.414L8 12.586l7.293-7.293a1 1 0 0 1 1.414 0z" clip-rule="evenodd"/></svg>';
+
+      function showAlert(id, type, msg) {
+        document.getElementById("ai" + id).innerHTML =
+          type === "ok" ? ICO_OK : ICO_ERR;
+        document.getElementById("am" + id).textContent = msg;
+        document.getElementById("alert" + id).className =
+          "alert " + (type === "ok" ? "ok" : "err");
+      }
+      function clearAlert(id) {
+        document.getElementById("alert" + id).className = "alert";
+      }
+      function setLoading(sid, tid, on, label) {
+        document.getElementById(sid).style.display = on ? "block" : "none";
+        document.getElementById(tid).textContent = on ? "Đang xử lý..." : label;
+        document.getElementById(sid).closest(".btn").disabled = on;
+      }
+      function goStep(n) {
+        [1, 2, 3].forEach((i) => {
+          document
+            .getElementById("pane" + i)
+            .classList.toggle("active", i === n);
+          const si = document.getElementById("si" + i);
+          si.classList.remove("active", "done");
+          if (i < n) si.classList.add("done");
+          else if (i === n) si.classList.add("active");
+          si.querySelector(".step-num").innerHTML = i < n ? CHECK : i;
+        });
+      }
+      document.querySelectorAll(".toggle-pw").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const inp = document.getElementById(btn.dataset.t);
+          inp.type = inp.type === "password" ? "text" : "password";
+          btn.querySelector("svg").style.opacity =
+            inp.type === "text" ? ".5" : "1";
+        });
+      });
+      // ── Validate mật khẩu client-side (mirror backend) ──────────────────
+      const _WEAK = [
+        "1234","12345","123456","1234567","12345678","123456789","1234567890",
+        "4321","54321","654321","7654321","87654321","987654321","0987654321",
+        "1111","2222","3333","4444","5555","6666","7777","8888","9999",
+        "0000","111111","000000","aaaaaa","password","passw0rd",
+        "abcd","abcde","abcdef","qwerty","qwertyui","azerty",
+        "iloveyou","admin","123123","696969","abc123",
+      ];
+      function _hasSeq(s, minLen = 4) {
+        s = s.toLowerCase();
+        for (let i = 0; i <= s.length - minLen; i++) {
+          const chunk = s.slice(i, i + minLen);
+          const diffs = Array.from({length: minLen - 1},
+            (_, j) => chunk.charCodeAt(j + 1) - chunk.charCodeAt(j));
+          if (diffs.every(d => d === 1) || diffs.every(d => d === -1)) return true;
+        }
+        return false;
+      }
+      function validatePw(pw, username) {
+        if (pw.length < 8) return "Mật khẩu phải có ít nhất 8 ký tự";
+        const pwl = pw.toLowerCase();
+        for (const w of _WEAK)
+          if (pwl.includes(w)) return `Mật khẩu không được chứa chuỗi dễ đoán (ví dụ: ${w})`;
+        if (_hasSeq(pw)) return "Mật khẩu không được chứa chuỗi liên tiếp (ví dụ: 1234, abcd)";
+        if (username && pwl.includes(username.toLowerCase()))
+          return "Mật khẩu không được chứa tên đăng nhập";
+        const missing = [];
+        if (!/[A-Z]/.test(pw)) missing.push("chữ hoa");
+        if (!/[a-z]/.test(pw)) missing.push("chữ thường");
+        if (!/[0-9]/.test(pw)) missing.push("chữ số");
+        if (!/[^A-Za-z0-9]/.test(pw)) missing.push("ký tự đặc biệt");
+        if (missing.length) return "Mật khẩu phải chứa: " + missing.join(", ");
+        return null;
+      }
+      // ─────────────────────────────────────────────────────────────────────
+      const SM = ["", "Yếu", "Trung bình", "Khá mạnh", "Mạnh"],
+        SC = ["s0", "s1", "s2", "s3", "s4"];
+      function strength(pw) {
+        if (!pw) return 0;
+        let s = 0;
+        if (pw.length >= 8) s++;
+        if (pw.length >= 12) s++;
+        if (/[A-Z]/.test(pw) && /[a-z]/.test(pw)) s++;
+        if (/[0-9]/.test(pw)) s++;
+        if (/[^A-Za-z0-9]/.test(pw)) s++;
+        return Math.min(4, s);
+      }
+      document.getElementById("newPw").addEventListener("input", function () {
+        const lv = strength(this.value);
+        document.getElementById("sf").className = "sf " + SC[lv];
+        document.getElementById("sl").textContent = this.value ? SM[lv] : "";
+        // Hiện lỗi realtime sau khi đủ 8 ký tự
+        if (this.value.length >= 8) {
+          const err = validatePw(this.value, state.username);
+          showAlert(3, err ? "err" : "ok", err || "");
+          if (!err) clearAlert(3);
+        } else {
+          clearAlert(3);
+        }
+        checkMatch();
+      });
+      function checkMatch() {
+        const p1 = document.getElementById("newPw").value,
+          p2 = document.getElementById("confirmPw").value;
+        const mh = document.getElementById("mh");
+        if (!p2) {
+          mh.textContent = "";
+          return;
+        }
+        mh.textContent = p1 === p2 ? "Mật khẩu khớp" : "Mật khẩu chưa khớp";
+        mh.className = "mh " + (p1 === p2 ? "mok" : "merr");
+      }
+      document
+        .getElementById("confirmPw")
+        .addEventListener("input", checkMatch);
+      let lookupT;
+      document
+        .getElementById("username")
+        .addEventListener("input", function () {
+          clearTimeout(lookupT);
+          document.getElementById("userChip").classList.remove("on");
+          document.getElementById("sendOtpBtn").disabled = true;
+          clearAlert(1);
+          if (!this.value.trim()) return;
+          lookupT = setTimeout(() => lookupUser(this.value.trim()), 600);
+        });
+      async function lookupUser(un) {
+        document.getElementById("sendOtpBtn").disabled = true;
+        clearAlert(1);
+        try {
+          const d = await (
+            await fetch(
+              `${API}/api/check-user?username=${encodeURIComponent(un)}`,
+            )
+          ).json();
+          if (d.exists && d.has_email) {
+            // Tìm thấy, có email → bật nút
+            document.getElementById("userInfo").textContent =
+              d.display_name + " — " + d.mail;
+            document.getElementById("userChip").classList.add("on");
+            document.getElementById("sendOtpBtn").disabled = false;
+          } else if (d.exists && !d.has_email) {
+            // Tìm thấy nhưng không có email
+            document.getElementById("userInfo").textContent = d.display_name;
+            document.getElementById("userChip").classList.add("on");
+            showAlert(
+              1,
+              "err",
+              "Tài khoản chưa có thông tin trên hệ thống, vui lòng liên hệ quản trị viên",
+            );
+          } else {
+            showAlert(1, "err", `Tên đăng nhập "${un}" không tồn tại`);
+          }
+        } catch (_) {}
+      }
+      function startCountdown(sec) {
+        clearInterval(countdownTimer);
+        const el = document.getElementById("countdown");
+        let rem = sec;
+        function tick() {
+          el.textContent = `${Math.floor(rem / 60)}:${(rem % 60).toString().padStart(2, "0")}`;
+          el.className = "countdown" + (rem <= 60 ? " urgent" : "");
+          if (rem <= 0) {
+            clearInterval(countdownTimer);
+            el.textContent = "Hết hạn";
+            el.className = "countdown urgent";
+            document.getElementById("verifyOtpBtn").disabled = true;
+            showAlert(2, "err", "Mã OTP đã hết hạn — vui lòng gửi lại");
+          }
+          rem--;
+        }
+        tick();
+        countdownTimer = setInterval(tick, 1000);
+      }
+      function startResendCooldown(sec) {
+        const btn = document.getElementById("resendBtn");
+        btn.disabled = true;
+        let rem = sec;
+        clearInterval(resendCooldown);
+        resendCooldown = setInterval(() => {
+          rem--;
+          if (rem <= 0) {
+            clearInterval(resendCooldown);
+            btn.disabled = false;
+            btn.textContent = "Gửi lại";
+          } else btn.textContent = `Gửi lại (${rem}s)`;
+        }, 1000);
+      }
+      async function doSendOtp(username) {
+        return (
+          await fetch(`${API}/api/send-otp`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username }),
+          })
+        ).json();
+      }
+      document
+        .getElementById("sendOtpBtn")
+        .addEventListener("click", async () => {
+          clearAlert(1);
+          const username = document.getElementById("username").value.trim();
+          if (!username) {
+            showAlert(1, "err", "Vui lòng nhập tên đăng nhập");
+            return;
+          }
+          setLoading("spin1", "sendOtpTxt", true, "Gửi mã OTP");
+          try {
+            const d = await doSendOtp(username);
+            if (d.success) {
+              state.username = username;
+              document.getElementById("otpSentMsg").textContent = d.message;
+              document.getElementById("otpInput").value = "";
+              document.getElementById("verifyOtpBtn").disabled = false;
+              clearAlert(2);
+              clearInterval(countdownTimer);
+              goStep(2);
+              startCountdown(d.expires_in || 300);
+              startResendCooldown(60);
+            } else showAlert(1, "err", d.message || "Không thể gửi OTP");
+          } catch (_) {
+            showAlert(1, "err", "Không kết nối được backend");
+          } finally {
+            setLoading("spin1", "sendOtpTxt", false, "Gửi mã OTP");
+          }
+        });
+      document
+        .getElementById("resendBtn")
+        .addEventListener("click", async () => {
+          clearAlert(2);
+          const username = state.username;
+          if (!username) return;
+          try {
+            const d = await doSendOtp(username);
+            if (d.success) {
+              document.getElementById("otpSentMsg").textContent = d.message;
+              document.getElementById("otpInput").value = "";
+              document.getElementById("verifyOtpBtn").disabled = false;
+              clearInterval(countdownTimer);
+              startCountdown(d.expires_in || 300);
+              startResendCooldown(60);
+            } else showAlert(2, "err", d.message);
+          } catch (_) {
+            showAlert(2, "err", "Không kết nối được backend");
+          }
+        });
+      document
+        .getElementById("otpInput")
+        .addEventListener("input", function () {
+          this.value = this.value.replace(/\D/g, "").slice(0, 6);
+          if (this.value.length === 6)
+            document.getElementById("verifyOtpBtn").focus();
+        });
+      document.getElementById("verifyOtpBtn").addEventListener("click", async () => {
+        clearAlert(2);
+        const otp = document.getElementById("otpInput").value.trim();
+        if (!otp || otp.length !== 6) {
+          showAlert(2, "err", "Vui lòng nhập đủ 6 chữ số");
+          return;
+        }
+        setLoading("spin2", "verifyOtpTxt", true, "Xác nhận OTP");
+        try {
+          const d = await (await fetch(`${API}/api/verify-otp`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: state.username, otp }),
+          })).json();
+          if (!d.success) {
+            showAlert(2, "err", d.message || "Mã OTP không đúng");
+            return;
+          }
+          state.otp = otp;
+          clearInterval(countdownTimer);
+          clearAlert(3);
+          document.getElementById("newPw").value = "";
+          document.getElementById("confirmPw").value = "";
+          document.getElementById("sf").className = "sf s0";
+          document.getElementById("sl").textContent = "";
+          document.getElementById("mh").textContent = "";
+          goStep(3);
+        } catch (_) {
+          showAlert(2, "err", "Không kết nối được backend");
+        } finally {
+          setLoading("spin2", "verifyOtpTxt", false, "Xác nhận OTP");
+        }
+      });
+      document
+        .getElementById("resetBtn")
+        .addEventListener("click", async () => {
+          clearAlert(3);
+          const newPw = document.getElementById("newPw").value,
+            confPw = document.getElementById("confirmPw").value;
+          if (!newPw) {
+            showAlert(3, "err", "Vui lòng nhập mật khẩu mới");
+            return;
+          }
+          if (newPw !== confPw) {
+            showAlert(3, "err", "Mật khẩu xác nhận không khớp");
+            return;
+          }
+          const pwErr = validatePw(newPw, state.username);
+          if (pwErr) {
+            showAlert(3, "err", pwErr);
+            return;
+          }
+          setLoading("spin3", "resetTxt", true, "Reset Mật Khẩu");
+          try {
+            const r = await fetch(`${API}/api/reset-password`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                username: state.username,
+                otp: state.otp,
+                new_password: newPw,
+              }),
+            });
+            const d = await r.json();
+            if (d.success) {
+              showAlert(3, "ok", d.message);
+              setTimeout(() => {
+                state = { username: "", otp: "" };
+                document.getElementById("username").value = "";
+                document.getElementById("userChip").classList.remove("on");
+                document.getElementById("sendOtpBtn").disabled = true;
+                goStep(1);
+                clearAlert(1);
+              }, 3000);
+            } else {
+              showAlert(3, "err", d.message || "Reset thất bại");
+              if (d.message && d.message.includes("OTP")) goStep(2);
+            }
+          } catch (_) {
+            showAlert(3, "err", "Không kết nối được backend");
+          } finally {
+            setLoading("spin3", "resetTxt", false, "Reset Mật Khẩu");
+          }
+        });
+    </script>
+  </body>
+</html>
