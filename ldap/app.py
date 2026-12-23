@@ -266,5 +266,19 @@ def otp_status():
     return jsonify({"seconds": otp_store.seconds_remaining(username)})
 
 
+def _check_ldap_on_startup() -> None:
+    """Kiểm tra kết nối LDAPS trước khi khởi động dịch vụ. Thoát nếu thất bại."""
+    logger.info("Kiểm tra kết nối LDAPS tới %s:%s ...", LDAPConfig.SERVER, LDAPConfig.PORT)
+    try:
+        conn = _get_connection()
+        conn.unbind()
+        logger.info("Kết nối LDAPS thành công — dịch vụ sẵn sàng")
+    except Exception as exc:
+        logger.critical("Không thể kết nối LDAPS: %s", exc)
+        logger.critical("Kiểm tra lại LDAP_SERVER, LDAP_PORT, LDAP_ADMIN_DN, LDAP_ADMIN_PASSWORD trong .env")
+        raise SystemExit(1)
+
+
 if __name__ == "__main__":
+    _check_ldap_on_startup()
     app.run(host=AppConfig.HOST, port=AppConfig.PORT, debug=AppConfig.DEBUG)
