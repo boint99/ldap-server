@@ -30,7 +30,7 @@ $ENV_FILE     = "$BASE_DIR\.env"
 $NSSM_EXE     = "C:\tools\nssm\win64\nssm.exe"
 $SERVICE_NAME = "ADPasswordReset"
 $IIS_SITE     = "ADPasswordReset"
-$IIS_ROOT     = "C:\inetpub\pwreset"
+$IIS_ROOT     = "C:\Project\pwreset"
 $FLASK_PORT   = 5000
 $LOG_DIR      = "$BASE_DIR\logs"
 
