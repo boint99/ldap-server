@@ -777,7 +777,9 @@
     </div>
 
     <script>
-      const API = window.location.origin;
+      const API = window.location.port === "5000"
+        ? window.location.origin
+        : `${window.location.protocol}//${window.location.hostname}:5000`;
       let state = { username: "", otp: "" };
       let countdownTimer = null,
         resendCooldown = null;
