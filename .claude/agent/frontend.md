@@ -17,7 +17,7 @@ Build và debug `frontend/index.html` — giao diện reset password đơn file,
 ## Quy tắc
 
 - Không dùng framework CSS/JS bên ngoài — CSS thuần + vanilla JS
-- API base URL đặt ở đầu script: `const API_BASE = "http://1:5000"`
+- API base URL đặt ở đầu script: `const API_BASE = "http://localhost:5000"`
 - Responsive, gutter 16px trên mobile
 - Hỗ trợ dark mode qua `prefers-color-scheme`
 
