@@ -1,6 +1,6 @@
 # 🔐 AD Password Reset Tool
 
-Công cụ **tự phục vụ reset mật khẩu Active Directory** dành cho người dùng nội bộ.  
+Công cụ **tự phục vụ reset mật khẩu Active Directory** dành cho người dùng nội bộ.
 Người dùng xác thực qua mã OTP gửi về email, không cần liên hệ IT.
 
 ---
@@ -18,7 +18,7 @@ Người dùng xác thực qua mã OTP gửi về email, không cần liên hệ
 ## Cấu trúc thư mục
 
 ```
-ldap/
+ldap-server/
 ├── app.py            # Flask API (endpoints chính)
 ├── config.py         # Đọc cấu hình từ .env
 ├── otp_store.py      # Lưu OTP in-memory, kiểm soát hết hạn & số lần thử
@@ -28,20 +28,23 @@ ldap/
 │   ├── logo.png
 │   └── background.jpg
 ├── requirements.txt
-└── test_connection.py  # Kiểm tra kết nối LDAP/LDAPS
-.env.example            # Mẫu cấu hình (copy → .env)
+├── scripts/
+│   ├── install_service.ps1   # Cài Windows Service + IIS (chạy 1 lần)
+│   └── manage_service.ps1    # Quản lý service hàng ngày
+├── .env.example      # Mẫu cấu hình (copy → .env)
+└── .env              # Cấu hình thực tế (không commit)
 ```
 
 ---
 
 ## Yêu cầu hệ thống
 
-| Thành phần | Phiên bản |
-|---|---|
-| Python | ≥ 3.10 |
-| Active Directory | Windows Server 2016+ |
-| LDAPS | Bật trên Domain Controller (port 636) |
-| SMTP | Hỗ trợ SSL/TLS (port 465 hoặc 587) |
+| Thành phần       | Phiên bản                             |
+| ---------------- | ------------------------------------- |
+| Python           | ≥ 3.10                                |
+| Active Directory | Windows Server 2016+                  |
+| LDAPS            | Bật trên Domain Controller (port 636) |
+| SMTP             | Hỗ trợ SSL/TLS (port 465 hoặc 587)    |
 
 ---
 
@@ -57,7 +60,6 @@ cd ldap-server
 ### 2. Cài thư viện Python
 
 ```bash
-cd ldap
 pip install -r requirements.txt
 ```
 
@@ -118,23 +120,27 @@ Restart-Service "NTDS" -Force
 ## Khởi động
 
 ```bash
-cd ldap
 python app.py
 ```
 
-Truy cập giao diện tại: **http://localhost:5000** hoặc mở file `ldap/index.html` trực tiếp trên trình duyệt.
+Truy cập giao diện tại: **http://localhost:5000**
+
+**Production (Windows Service):**
+```powershell
+PowerShell -ExecutionPolicy Bypass -File scripts\install_service.ps1
+```
 
 ---
 
 ## API Endpoints
 
-| Method | Endpoint | Mô tả |
-|---|---|---|
-| `GET` | `/api/health` | Kiểm tra trạng thái server |
-| `GET` | `/api/check-user?username=` | Tra cứu tài khoản AD |
-| `POST` | `/api/send-otp` | Gửi mã OTP đến email |
-| `POST` | `/api/verify-otp` | Xác minh mã OTP |
-| `POST` | `/api/reset-password` | Reset mật khẩu AD |
+| Method | Endpoint                    | Mô tả                      |
+| ------ | --------------------------- | -------------------------- |
+| `GET`  | `/api/health`               | Kiểm tra trạng thái server |
+| `GET`  | `/api/check-user?username=` | Tra cứu tài khoản AD       |
+| `POST` | `/api/send-otp`             | Gửi mã OTP đến email       |
+| `POST` | `/api/verify-otp`           | Xác minh mã OTP            |
+| `POST` | `/api/reset-password`       | Reset mật khẩu AD          |
 
 ---
 
@@ -154,25 +160,25 @@ Validation chạy **cả client lẫn server** — backend luôn kiểm tra lạ
 
 ## Bảo mật
 
-| Mục | Trạng thái |
-|---|---|
-| Kết nối AD | LDAPS (TLS, port 636) |
-| OTP | Lưu server-side, không gửi về browser |
-| Email | Che giấu một phần: `bo***@company.vn` |
-| Password log | Không ghi log nội dung mật khẩu |
-| `.env` | Excluded khỏi git |
+| Mục          | Trạng thái                            |
+| ------------ | ------------------------------------- |
+| Kết nối AD   | LDAPS (TLS, port 636)                 |
+| OTP          | Lưu server-side, không gửi về browser |
+| Email        | Che giấu một phần: `bo***@company.vn` |
+| Password log | Không ghi log nội dung mật khẩu       |
+| `.env`       | Excluded khỏi git                     |
 
 ---
 
 ## Khắc phục sự cố
 
-**Lỗi kết nối LDAPS (WinError 10054)**  
+**Lỗi kết nối LDAPS (WinError 10054)**
 → LDAPS chưa được bật trên DC. Xem hướng dẫn bật LDAPS ở phần cài đặt.
 
-**`strongerAuthRequired` trên port 389**  
+**`strongerAuthRequired` trên port 389**
 → AD yêu cầu ký LDAP. Chuyển sang LDAPS (port 636).
 
-**Không nhận được email OTP**  
+**Không nhận được email OTP**
 → Kiểm tra cấu hình SMTP trong `.env`. Thử `SMTP_USE_SSL=false` với port 587.
 
 ---
