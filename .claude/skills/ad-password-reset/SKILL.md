@@ -1,11 +1,12 @@
 ---
-name: ad-password-reset
+name: project-act-tool
 description: >
   Skill cho dự án Reset Mật Khẩu Active Directory (AD) của PROJECT ACT — LDAP.
   Dùng khi người dùng muốn: build/sửa backend Python/LDAP3, sửa frontend HTML
-  reset password, cấu hình kết nối AD/LDAP, xử lý lỗi LDAP, hoặc bất kỳ thao tác
-  nào liên quan đến project này. Trigger ngay khi nhắc đến: reset password, AD,
-  LDAP, ldap3, unicodePwd, sAMAccountName, hoặc bất cứ thứ gì liên quan đến
+  reset password, cấu hình kết nối AD/LDAP, xử lý lỗi LDAP, deploy Windows Service,
+  cấu hình IIS, NSSM, hoặc bất kỳ thao tác nào liên quan đến project này.
+  Trigger ngay khi nhắc đến: reset password, AD, LDAP, ldap3, unicodePwd,
+  sAMAccountName, OTP, NSSM, IIS, waitress, hoặc bất cứ thứ gì liên quan đến
   quản lý user trên Active Directory.
 ---
 
@@ -13,129 +14,145 @@ description: >
 
 ## Tổng quan dự án
 
-Tool web nội bộ để reset mật khẩu Active Directory. Helpdesk/admin dùng giao diện HTML để nhập tên đăng nhập (sAMAccountName) và mật khẩu mới; backend Python gọi LDAP3 để thực hiện reset trên AD.
+Tool web nội bộ để tự phục vụ reset mật khẩu Active Directory qua 3 bước:
+
+1. Nhập username → tra cứu AD
+2. Nhận OTP qua email → xác minh
+3. Đặt mật khẩu mới → reset trên AD qua LDAPS
+
+**GitHub:** https://github.com/boint99/ldap-server.git
+
+## Cấu trúc thư mục (hiện tại)
 
 ```
-LDAP/
-├── backend/
-│   ├── app.py          # Flask app — API endpoint chính
-│   ├── config.py       # Đọc biến môi trường, cấu hình LDAP
-│   └── requirements.txt
-├── frontend/
-│   └── index.html      # Giao diện reset password
-├── .env.example        # Mẫu biến môi trường (không commit .env thật)
-└── .claude/
-    ├── skills/ad-password-reset/SKILL.md  ← file này
-    └── agent/          # Hướng dẫn cho từng sub-agent
+ldap-server/              ← root project (không còn subfolder ldap/)
+├── app.py                # Flask API — tất cả endpoint
+├── config.py             # Đọc .env → AppConfig, LDAPConfig
+├── otp_store.py          # OTP in-memory, check()/verify()/generate()
+├── mailer.py             # Gửi email OTP qua SMTP
+├── index.html            # Giao diện 3 bước (single HTML)
+├── images/
+│   ├── logo.png
+│   └── background.jpg
+├── requirements.txt
+├── scripts/
+│   ├── install_service.ps1   # Cài NSSM service + IIS (chạy 1 lần, Admin)
+│   ├── manage_service.ps1    # start/stop/restart/status/logs
+│   └── start.bat             # NSSM gọi khi start service
+├── .env                  # Cấu hình thật — KHÔNG commit
+└── .env.example          # Mẫu — commit được
 ```
 
-## Backend — Python + LDAP3
+## Môi trường thực tế
 
-### Yêu cầu bắt buộc với AD
+| Thành phần            | Giá trị                                                             |
+| --------------------- | ------------------------------------------------------------------- |
+| AD Domain             | `student.local`                                                     |
+| Domain Controller     | `AD-PRI.student.local` — `192.168.1.231`                            |
+| LDAPS port            | 636, cert tự ký (`LDAP_VERIFY_CERT=false`)                          |
+| Admin bind            | `administrator@student.local`                                       |
+| SMTP                  | `mail.vienthongact.vn:465` SSL                                      |
+| Python                | `C:\Users\boint\AppData\Local\Programs\Python\Python314\python.exe` |
+| Project path (server) | `C:\Project\ldap-server`                                            |
+| Service name          | `ADPasswordReset` (NSSM)                                            |
 
-| Điểm quan trọng | Chi tiết |
-|---|---|
-| Giao thức | LDAPS (port 636) hoặc STARTTLS — AD **từ chối** đổi password qua plain LDAP |
-| Attribute | `unicodePwd` — không phải `userPassword` |
-| Encoding | `'"<password>"'.encode('utf-16-le')` — dấu ngoặc kép là bắt buộc |
-| Quyền | Account admin phải có quyền "Reset Password" trên OU chứa user |
-| Operation | `MODIFY_REPLACE` — không dùng `MODIFY_ADD` |
+## Backend — Flask API
 
-### Cấu trúc Flask app
-
-`app.py` có hai endpoint:
+### Endpoints
 
 ```
-GET  /api/health           → kiểm tra service sống
-GET  /api/check-user?username=X → tìm DN của user (trả về displayName, mail)
-POST /api/reset-password   → reset password
-     Body: { "username": "jdoe", "new_password": "P@ssw0rd123" }
+GET  /api/health                     → ping
+GET  /api/check-user?username=X      → tìm user AD (displayName, mail, has_email)
+POST /api/send-otp    {username}     → gửi OTP đến email AD của user
+POST /api/verify-otp  {username,otp} → check OTP (không tiêu thụ)
+POST /api/reset-password {username,otp,new_password} → verify OTP + reset
+GET  /api/otp-status?username=X      → seconds còn lại của OTP
 ```
 
-### Core — đoạn reset password
+### LDAP — điểm quan trọng
 
 ```python
-from ldap3 import MODIFY_REPLACE
-
-def reset_ad_password(conn, user_dn: str, new_password: str) -> bool:
-    # Phải encode UTF-16-LE, bọc trong dấu ngoặc kép
-    unicode_pass = f'"{new_password}"'.encode('utf-16-le')
-    success = conn.modify(
-        user_dn,
-        {'unicodePwd': [(MODIFY_REPLACE, [unicode_pass])]}
-    )
-    return success
+# Reset password — bắt buộc LDAPS + encode UTF-16-LE
+unicode_pass = f'"{new_password}"'.encode("utf-16-le")
+conn.modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [unicode_pass])]})
 ```
 
-### Cấu hình LDAP (đọc từ .env)
+### OTP Store — 2 hàm phân biệt
 
 ```python
-LDAP_SERVER   = "ldaps://dc.company.local"   # dùng ldaps:// — bắt buộc
-LDAP_PORT     = 636
-LDAP_BASE_DN  = "DC=company,DC=local"
-LDAP_ADMIN_DN = "CN=svc-ldap,OU=Service Accounts,DC=company,DC=local"
-LDAP_ADMIN_PASSWORD = "<secret>"
-LDAP_USE_SSL  = True
-# Nếu cert tự ký: LDAP_VERIFY_CERT=false (chỉ dùng trong môi trường dev/test)
+otp_store.check(username, otp)   # kiểm tra KHÔNG tiêu thụ → dùng ở verify-otp
+otp_store.verify(username, otp)  # kiểm tra VÀ xóa      → dùng ở reset-password
 ```
 
-### Xử lý lỗi LDAP thường gặp
+### Password validation (`_validate_password`)
 
-| Mã lỗi LDAP | Nguyên nhân | Xử lý |
-|---|---|---|
-| `49` (invalidCredentials) | Admin DN/password sai | Kiểm tra .env |
-| `53` (unwillingToPerform) | Dùng plain LDAP (không SSL) | Chuyển sang LDAPS |
-| `19` (constraintViolation) | Password không đủ độ phức tạp theo policy AD | Thông báo lại cho user |
-| `32` (noSuchObject) | User không tồn tại hoặc sai Base DN | Kiểm tra search DN |
+- Tối thiểu 8 ký tự
+- Có HOA, thường, số, ký tự đặc biệt
+- Không chứa chuỗi liên tiếp ≥ 4 ký tự (1234, abcd...)
+- Không chứa chuỗi yếu (`_COMMON_WEAK` list)
+- Không chứa username, local email, họ/tên
+- **Chạy cả client lẫn server** — backend luôn kiểm tra lại
 
-Luôn đọc `conn.result` sau mỗi thao tác để lấy mô tả lỗi chi tiết.
+### Startup check
 
-### Validate password phía backend
-
-Trước khi gửi lên AD, kiểm tra tối thiểu:
-- Độ dài ≥ 8 ký tự (thường AD yêu cầu ≥ 8, nhiều tổ chức ≥ 12)
-- Có chữ hoa, chữ thường, số, ký tự đặc biệt (theo policy AD)
-- Không chứa tên đăng nhập (sAMAccountName)
-
----
-
-## Frontend — HTML
-
-`frontend/index.html` là file duy nhất, **không cần build**, chạy trực tiếp trên browser.
-
-### Yêu cầu UI
-
-- Form: `username` (text), `new_password` (password), `confirm_password` (password)
-- Validate trên client trước khi gửi: password khớp nhau, độ dài, hiển thị strength meter
-- Gọi API backend qua `fetch()` đến `http://localhost:5000/api/reset-password`
-- Hiển thị kết quả rõ ràng: thành công (xanh) / lỗi (đỏ) với message từ backend
-- Toggle show/hide password
-- Responsive, dùng CSS thuần — không cần framework
-
-### Luồng UX
-
-```
-[Nhập username] → [Tab] → [Nhập password mới] → [Xác nhận password]
-      → [Click Reset] → [Loading spinner] → [Thành công / Lỗi]
+```python
+# Khi chạy python app.py, kiểm tra LDAPS trước khi serve
+def _check_ldap_on_startup():
+    ...  # SystemExit(1) nếu không kết nối được
 ```
 
----
+## Frontend — index.html
 
-## Agent sub-tasks
+- **API base:** `window.location.origin` nếu truy cập qua port 5000, hoặc `hostname:5000` nếu truy cập qua port 80
+- **3 bước:** lookup user → OTP → new password
+- **Không có nút Quay lại** ở bước 2 và 3
+- **Validate client-side** trước khi gửi (mirror backend `_validate_password`)
+- **Logo:** `images/logo.png`, background: `images/background.jpg`
+- **Màu accent:** `#1a56db` (xanh)
 
-| File | Nhiệm vụ |
-|---|---|
-| `.claude/agent/backend.md` | Build/debug Flask + LDAP3 |
-| `.claude/agent/frontend.md` | Build/debug HTML/CSS/JS |
-| `.claude/agent/tester.md` | Viết test, kiểm tra kết nối LDAP |
-| `.claude/agent/security-reviewer.md` | Review bảo mật (credential exposure, injection) |
+## Deploy Production (Windows Server 2016)
 
----
+```powershell
+# 1. Clone
+git clone https://github.com/boint99/ldap-server.git C:\Project\ldap-server
 
-## Checklist trước khi deploy
+# 2. Cài packages cho đúng Python
+"C:\Users\...\python.exe" -m pip install -r requirements.txt
 
-- [ ] `.env` không được commit vào git (đã có trong `.gitignore`)
-- [ ] Dùng LDAPS — không bao giờ plain LDAP trên production
-- [ ] Log mọi reset action (username, thời gian, IP) nhưng **không log password**
-- [ ] Giới hạn IP có thể gọi API (chỉ nội bộ)
-- [ ] Cân nhắc thêm xác thực trước khi cho phép reset (OTP, verify employee ID...)
+# 3. Tạo .env từ .env.example, điền thông tin thật
+
+# 4. Cài service + IIS (1 lần)
+PowerShell -ExecutionPolicy Bypass -File scripts\install_service.ps1
+
+# 5. Quản lý hàng ngày
+PowerShell -ExecutionPolicy Bypass -File scripts\manage_service.ps1 status
+```
+
+### Lưu ý deploy quan trọng
+
+- **Python path:** PyManager không phải Python thật — dùng full path đến `python.exe` thật
+- **FLASK_HOST phải là `0.0.0.0`** để nhận request từ ngoài (không phải `127.0.0.1`)
+- **NSSM AppParameters** phải có `--host=0.0.0.0` nếu không dùng start.bat
+- **ARR (IIS):** cần cài riêng để proxy port 80 → 5000. Nếu chưa cài, mở firewall port 5000 trực tiếp
+- **Port 5000 firewall:** `New-NetFirewallRule -DisplayName "Flask" -Direction Inbound -Protocol TCP -LocalPort 5000 -Action Allow`
+
+## Lỗi thường gặp
+
+| Lỗi                                            | Nguyên nhân                      | Fix                                                |
+| ---------------------------------------------- | -------------------------------- | -------------------------------------------------- |
+| `ModuleNotFoundError: No module named 'flask'` | Sai Python executable            | Dùng full path python.exe                          |
+| Service PAUSED ngay sau start                  | Python crash — packages chưa cài | `python.exe -m pip install -r requirements.txt`    |
+| `ERR_CONNECTION_REFUSED :5000`                 | Flask bind 127.0.0.1             | `FLASK_HOST=0.0.0.0` + nssm set `--host=0.0.0.0`   |
+| IIS 404                                        | ARR chưa cài                     | Mở port 5000 trực tiếp hoặc cài ARR                |
+| `index.lock exists`                            | Git process cũ                   | `rm -f .git/index.lock`                            |
+| OTP font lỗi (Ä'Ã£)                            | File UTF-8 không BOM             | Dùng Write tool, không dùng PowerShell Set-Content |
+
+## Checklist deploy
+
+- [ ] `.env` không commit — đã có trong `.gitignore`
+- [ ] `FLASK_DEBUG=false` trên production
+- [ ] `SECRET_KEY` ngẫu nhiên ≥ 32 ký tự (`python -c "import secrets; print(secrets.token_hex(32))"`)
+- [ ] LDAPS — không plain LDAP
+- [ ] `FLASK_HOST=0.0.0.0` để nhận request từ mạng
+- [ ] Firewall mở port 5000 (hoặc dùng IIS ARR proxy port 80)
+- [ ] Test gửi OTP thật trước khi thông báo người dùng
