@@ -1,0 +1,172 @@
+# -*- coding: utf-8 -*-
+"""SQLite helper — dùng sqlite3 built-in, không cần cài thêm package.
+
+Lưu:
+  - reset_logs : lịch sử reset mật khẩu (persist qua restart)
+  - settings   : cấu hình thông báo email (key/value)
+  - notify_logs: log email nhắc hết hạn đã gửi (chống gửi trùng)
+"""
+import os
+import pathlib
+import sqlite3
+
+# Đường dẫn tuyệt đối → tránh lỗi khi NSSM chạy service từ thư mục khác
+_BASE = pathlib.Path(os.getenv("BASE_DIR", pathlib.Path(__file__).parent))
+DB_PATH = _BASE / "data" / "app.db"
+
+SETTING_DEFAULTS = {
+    "notify_enabled": "true",
+    "notify_days":    "14,7,1",   # danh sách ngày nhắc, cách nhau dấu phẩy
+    "notify_hour":    "8",
+    "app_url":        "http://localhost",
+}
+
+
+def get_db() -> sqlite3.Connection:
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DB_PATH, check_same_thread=False)
+    con.row_factory = sqlite3.Row
+    con.execute("PRAGMA journal_mode=WAL")   # an toàn khi nhiều thread (waitress) đọc/ghi
+    con.execute("PRAGMA foreign_keys=ON")
+    return con
+
+
+def init_db() -> None:
+    """Gọi 1 lần khi app khởi động — tạo bảng nếu chưa có."""
+    with get_db() as con:
+        con.executescript("""
+        CREATE TABLE IF NOT EXISTS reset_logs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            username    TEXT    NOT NULL,
+            ip          TEXT,
+            status      TEXT    NOT NULL,   -- 'success' | 'fail'
+            reason      TEXT,               -- lý do thất bại (nếu có)
+            created_at  TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_reset_logs_username ON reset_logs(username);
+        CREATE INDEX IF NOT EXISTS idx_reset_logs_created  ON reset_logs(created_at);
+
+        CREATE TABLE IF NOT EXISTS settings (
+            key     TEXT PRIMARY KEY,
+            value   TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS notify_logs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            username    TEXT    NOT NULL,
+            email       TEXT,
+            days_left   INTEGER,
+            sent_at     TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'))
+        );
+
+        -- Cache thông tin user AD → tránh query LDAP nhiều lần
+        CREATE TABLE IF NOT EXISTS ad_users (
+            username      TEXT PRIMARY KEY COLLATE NOCASE,
+            dn            TEXT NOT NULL,
+            display_name  TEXT,
+            mail          TEXT,
+            uac           INTEGER DEFAULT 0,
+            pwd_last_set  INTEGER DEFAULT 0,
+            synced_at     TEXT DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_ad_users_mail ON ad_users(mail);
+        """)
+
+
+def log_reset(username: str, ip: str, status: str, reason: str | None = None) -> None:
+    """Ghi 1 dòng lịch sử reset. KHÔNG bao giờ ghi nội dung mật khẩu."""
+    with get_db() as con:
+        con.execute(
+            "INSERT INTO reset_logs (username, ip, status, reason) VALUES (?,?,?,?)",
+            (username, ip, status, reason),
+        )
+
+
+def get_setting(key: str) -> str:
+    with get_db() as con:
+        row = con.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    return row["value"] if row else SETTING_DEFAULTS.get(key, "")
+
+
+def set_setting(key: str, value: str) -> None:
+    with get_db() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)",
+            (key, value),
+        )
+
+
+# --------------------------------------------------------------------------- #
+#  Cache user AD
+# --------------------------------------------------------------------------- #
+_USER_COLS = ("username", "dn", "display_name", "mail", "uac", "pwd_last_set")
+
+
+def _row_to_user(row: sqlite3.Row) -> dict:
+    return {
+        "username":     row["username"],
+        "dn":           row["dn"],
+        "display_name": row["display_name"] or row["username"],
+        "mail":         row["mail"] or "",
+        "uac":          row["uac"] or 0,
+        "pwd_last_set": row["pwd_last_set"] or 0,
+        "synced_at":    row["synced_at"],
+    }
+
+
+def upsert_user(user: dict) -> None:
+    """Thêm/cập nhật 1 user trong cache. `user` là dict từ _find_user."""
+    with get_db() as con:
+        con.execute(
+            """INSERT INTO ad_users (username, dn, display_name, mail, uac, pwd_last_set, synced_at)
+               VALUES (?,?,?,?,?,?, strftime('%Y-%m-%d %H:%M:%S','now','localtime'))
+               ON CONFLICT(username) DO UPDATE SET
+                   dn=excluded.dn, display_name=excluded.display_name, mail=excluded.mail,
+                   uac=excluded.uac, pwd_last_set=excluded.pwd_last_set, synced_at=excluded.synced_at""",
+            (user["username"], user["dn"], user.get("display_name", ""),
+             user.get("mail", ""), user.get("uac", 0), user.get("pwd_last_set", 0)),
+        )
+
+
+def bulk_sync_users(users: list[dict]) -> int:
+    """Đồng bộ toàn bộ cache từ AD: xóa user không còn tồn tại, upsert phần còn lại."""
+    with get_db() as con:
+        con.executemany(
+            """INSERT INTO ad_users (username, dn, display_name, mail, uac, pwd_last_set, synced_at)
+               VALUES (?,?,?,?,?,?, strftime('%Y-%m-%d %H:%M:%S','now','localtime'))
+               ON CONFLICT(username) DO UPDATE SET
+                   dn=excluded.dn, display_name=excluded.display_name, mail=excluded.mail,
+                   uac=excluded.uac, pwd_last_set=excluded.pwd_last_set, synced_at=excluded.synced_at""",
+            [(u["username"], u["dn"], u.get("display_name", ""), u.get("mail", ""),
+              u.get("uac", 0), u.get("pwd_last_set", 0)) for u in users],
+        )
+        # Xóa những user còn trong cache nhưng không còn trong AD
+        names = [u["username"] for u in users]
+        if names:
+            placeholders = ",".join("?" * len(names))
+            con.execute(
+                f"DELETE FROM ad_users WHERE username NOT IN ({placeholders}) COLLATE NOCASE",
+                names,
+            )
+    return len(users)
+
+
+def get_cached_user(username: str) -> dict | None:
+    with get_db() as con:
+        row = con.execute(
+            "SELECT * FROM ad_users WHERE username=? COLLATE NOCASE", (username,)
+        ).fetchone()
+    return _row_to_user(row) if row else None
+
+
+def get_all_cached_users() -> list[dict]:
+    with get_db() as con:
+        rows = con.execute("SELECT * FROM ad_users ORDER BY username").fetchall()
+    return [_row_to_user(r) for r in rows]
+
+
+def cache_count() -> int:
+    with get_db() as con:
+        return con.execute("SELECT COUNT(*) FROM ad_users").fetchone()[0]

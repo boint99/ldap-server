@@ -32,3 +32,9 @@ Thumbs.db
 
 # Logs
 *.log
+
+# SQLite database
+data/
+*.db
+*.db-wal
+*.db-shm

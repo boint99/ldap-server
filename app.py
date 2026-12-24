@@ -8,8 +8,12 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
 
+import threading
+
 import otp_store
 import mailer
+import db
+import ldap_service
 from config import AppConfig, LDAPConfig
 
 app = Flask(__name__)
@@ -19,6 +23,13 @@ CORS(app)
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
+
+# Khởi tạo SQLite ở cấp module để chạy cả khi `python app.py` lẫn khi waitress import `app:app`
+db.init_db()
+
+# Nạp cache user AD trong thread nền (non-fatal, không block startup/serving)
+threading.Thread(target=ldap_service.refresh_cache, name="warm-user-cache",
+                 daemon=True).start()
 
 
 def require_internal_ip(f):
@@ -42,16 +53,40 @@ def _get_connection() -> Connection:
 def _find_user(conn: Connection, username: str) -> dict | None:
     safe_username = re.sub(r"[\\*()\x00/]", "", username)
     conn.search(LDAPConfig.BASE_DN, f"(sAMAccountName={safe_username})",
-                attributes=["distinguishedName", "displayName", "mail", "userAccountControl"])
+                attributes=["sAMAccountName", "distinguishedName", "displayName",
+                            "mail", "userAccountControl", "pwdLastSet"])
     if not conn.entries:
         return None
     entry = conn.entries[0]
     return {
-        "dn":           str(entry.distinguishedName),
-        "display_name": str(entry.displayName) if entry.displayName else username,
-        "mail":         str(entry.mail) if entry.mail else "",
-        "uac":          int(entry.userAccountControl.value) if entry.userAccountControl else 0,
+        "username":      str(entry.sAMAccountName) if entry.sAMAccountName else username,
+        "dn":            str(entry.distinguishedName),
+        "display_name":  str(entry.displayName) if entry.displayName else username,
+        "mail":          str(entry.mail) if entry.mail else "",
+        "uac":           int(entry.userAccountControl.value) if entry.userAccountControl else 0,
+        "pwd_last_set":  _raw_filetime(entry.pwdLastSet),
     }
+
+
+def _raw_filetime(attr) -> int:
+    """Lấy FILETIME nguyên thủy (ldap3 có thể format pwdLastSet thành datetime)."""
+    try:
+        return int(attr.raw_values[0])
+    except (AttributeError, IndexError, ValueError, TypeError):
+        return 0
+
+
+def _lookup_user(username: str) -> dict | None:
+    """Đọc user từ cache trước; miss thì query AD 1 lần rồi nạp vào cache."""
+    cached = db.get_cached_user(username)
+    if cached:
+        return cached
+    conn = _get_connection()
+    user = _find_user(conn, username)
+    conn.unbind()
+    if user:
+        db.upsert_user(user)
+    return user
 
 
 _COMMON_WEAK = [
@@ -140,9 +175,7 @@ def check_user():
     if not username:
         return jsonify({"exists": False, "message": "Thiếu username"}), 400
     try:
-        conn = _get_connection()
-        user = _find_user(conn, username)
-        conn.unbind()
+        user = _lookup_user(username)
         if user:
             return jsonify({"exists": True, "display_name": user["display_name"],
                             "mail": user["mail"], "has_email": bool(user["mail"])})
@@ -162,9 +195,7 @@ def send_otp():
         return jsonify({"success": False, "message": "Thiếu username"}), 400
 
     try:
-        conn = _get_connection()
-        user = _find_user(conn, username)
-        conn.unbind()
+        user = _lookup_user(username)
     except Exception as exc:
         logger.error("send-otp ldap error: %s", exc)
         return jsonify({"success": False, "message": "Lỗi kết nối LDAP"}), 500
@@ -231,11 +262,13 @@ def reset_password():
         if not user:
             conn.unbind()
             return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
+        db.upsert_user(user)   # refresh cache với dữ liệu mới nhất
 
         pw_error = _validate_password(
             new_password, username, user["mail"], user["display_name"])
         if pw_error:
             conn.unbind()
+            db.log_reset(username, request.remote_addr, "fail", reason=pw_error)
             return jsonify({"success": False, "message": pw_error}), 400
 
         success = _reset_ad_password(conn, user["dn"], new_password)
@@ -245,15 +278,18 @@ def reset_password():
         if success:
             logger.info("Password reset SUCCESS | user=%s | ip=%s",
                         username, request.remote_addr)
+            db.log_reset(username, request.remote_addr, "success")
             return jsonify({"success": True,
                             "message": f"Đã reset mật khẩu cho {user['display_name']} ({username})"})
 
         message = _map_ldap_error(ldap_result.get("description", ""), ldap_result)
         logger.warning("Password reset FAILED | user=%s | ldap=%s", username, ldap_result)
+        db.log_reset(username, request.remote_addr, "fail", reason=message)
         return jsonify({"success": False, "message": message}), 400
 
     except Exception as exc:
         logger.error("reset-password error: %s", exc)
+        db.log_reset(username, request.remote_addr, "fail", reason="Lỗi kết nối AD")
         return jsonify({"success": False, "message": "Lỗi kết nối đến máy chủ AD"}), 500
 
 
