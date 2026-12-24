@@ -777,7 +777,7 @@
     </div>
 
     <script>
-      const API = "http://localhost:5000";
+      const API = window.location.origin;
       let state = { username: "", otp: "" };
       let countdownTimer = null,
         resendCooldown = null;
@@ -826,20 +826,57 @@
       });
       // ── Validate mật khẩu client-side (mirror backend) ──────────────────
       const _WEAK = [
-        "1234","12345","123456","1234567","12345678","123456789","1234567890",
-        "4321","54321","654321","7654321","87654321","987654321","0987654321",
-        "1111","2222","3333","4444","5555","6666","7777","8888","9999",
-        "0000","111111","000000","aaaaaa","password","passw0rd",
-        "abcd","abcde","abcdef","qwerty","qwertyui","azerty",
-        "iloveyou","admin","123123","696969","abc123",
+        "1234",
+        "12345",
+        "123456",
+        "1234567",
+        "12345678",
+        "123456789",
+        "1234567890",
+        "4321",
+        "54321",
+        "654321",
+        "7654321",
+        "87654321",
+        "987654321",
+        "0987654321",
+        "1111",
+        "2222",
+        "3333",
+        "4444",
+        "5555",
+        "6666",
+        "7777",
+        "8888",
+        "9999",
+        "0000",
+        "111111",
+        "000000",
+        "aaaaaa",
+        "password",
+        "passw0rd",
+        "abcd",
+        "abcde",
+        "abcdef",
+        "qwerty",
+        "qwertyui",
+        "azerty",
+        "iloveyou",
+        "admin",
+        "123123",
+        "696969",
+        "abc123",
       ];
       function _hasSeq(s, minLen = 4) {
         s = s.toLowerCase();
         for (let i = 0; i <= s.length - minLen; i++) {
           const chunk = s.slice(i, i + minLen);
-          const diffs = Array.from({length: minLen - 1},
-            (_, j) => chunk.charCodeAt(j + 1) - chunk.charCodeAt(j));
-          if (diffs.every(d => d === 1) || diffs.every(d => d === -1)) return true;
+          const diffs = Array.from(
+            { length: minLen - 1 },
+            (_, j) => chunk.charCodeAt(j + 1) - chunk.charCodeAt(j),
+          );
+          if (diffs.every((d) => d === 1) || diffs.every((d) => d === -1))
+            return true;
         }
         return false;
       }
@@ -847,8 +884,10 @@
         if (pw.length < 8) return "Mật khẩu phải có ít nhất 8 ký tự";
         const pwl = pw.toLowerCase();
         for (const w of _WEAK)
-          if (pwl.includes(w)) return `Mật khẩu không được chứa chuỗi dễ đoán (ví dụ: ${w})`;
-        if (_hasSeq(pw)) return "Mật khẩu không được chứa chuỗi liên tiếp (ví dụ: 1234, abcd)";
+          if (pwl.includes(w))
+            return `Mật khẩu không được chứa chuỗi dễ đoán (ví dụ: ${w})`;
+        if (_hasSeq(pw))
+          return "Mật khẩu không được chứa chuỗi liên tiếp (ví dụ: 1234, abcd)";
         if (username && pwl.includes(username.toLowerCase()))
           return "Mật khẩu không được chứa tên đăng nhập";
         const missing = [];
@@ -1038,39 +1077,43 @@
           if (this.value.length === 6)
             document.getElementById("verifyOtpBtn").focus();
         });
-      document.getElementById("verifyOtpBtn").addEventListener("click", async () => {
-        clearAlert(2);
-        const otp = document.getElementById("otpInput").value.trim();
-        if (!otp || otp.length !== 6) {
-          showAlert(2, "err", "Vui lòng nhập đủ 6 chữ số");
-          return;
-        }
-        setLoading("spin2", "verifyOtpTxt", true, "Xác nhận OTP");
-        try {
-          const d = await (await fetch(`${API}/api/verify-otp`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ username: state.username, otp }),
-          })).json();
-          if (!d.success) {
-            showAlert(2, "err", d.message || "Mã OTP không đúng");
+      document
+        .getElementById("verifyOtpBtn")
+        .addEventListener("click", async () => {
+          clearAlert(2);
+          const otp = document.getElementById("otpInput").value.trim();
+          if (!otp || otp.length !== 6) {
+            showAlert(2, "err", "Vui lòng nhập đủ 6 chữ số");
             return;
           }
-          state.otp = otp;
-          clearInterval(countdownTimer);
-          clearAlert(3);
-          document.getElementById("newPw").value = "";
-          document.getElementById("confirmPw").value = "";
-          document.getElementById("sf").className = "sf s0";
-          document.getElementById("sl").textContent = "";
-          document.getElementById("mh").textContent = "";
-          goStep(3);
-        } catch (_) {
-          showAlert(2, "err", "Không kết nối được backend");
-        } finally {
-          setLoading("spin2", "verifyOtpTxt", false, "Xác nhận OTP");
-        }
-      });
+          setLoading("spin2", "verifyOtpTxt", true, "Xác nhận OTP");
+          try {
+            const d = await (
+              await fetch(`${API}/api/verify-otp`, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ username: state.username, otp }),
+              })
+            ).json();
+            if (!d.success) {
+              showAlert(2, "err", d.message || "Mã OTP không đúng");
+              return;
+            }
+            state.otp = otp;
+            clearInterval(countdownTimer);
+            clearAlert(3);
+            document.getElementById("newPw").value = "";
+            document.getElementById("confirmPw").value = "";
+            document.getElementById("sf").className = "sf s0";
+            document.getElementById("sl").textContent = "";
+            document.getElementById("mh").textContent = "";
+            goStep(3);
+          } catch (_) {
+            showAlert(2, "err", "Không kết nối được backend");
+          } finally {
+            setLoading("spin2", "verifyOtpTxt", false, "Xác nhận OTP");
+          }
+        });
       document
         .getElementById("resetBtn")
         .addEventListener("click", async () => {
