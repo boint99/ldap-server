@@ -52,5 +52,5 @@ echo [%DATE% %TIME%] FLASK_PORT: %FLASK_PORT% >> "%LOG_DIR%\startup.log"
 
 :: Chay waitress - APP_DIR la root project (khong con subfolder ldap)
 cd /d "%BASE_DIR%"
-echo [%DATE% %TIME%] Starting waitress on 127.0.0.1:%FLASK_PORT% >> "%LOG_DIR%\startup.log"
-"%PYTHON_EXE%" -m waitress --host=127.0.0.1 --port=%FLASK_PORT% --threads=4 app:app
+echo [%DATE% %TIME%] Starting waitress on 0.0.0.0:%FLASK_PORT% >> "%LOG_DIR%\startup.log"
+"%PYTHON_EXE%" -m waitress --host=0.0.0.0 --port=%FLASK_PORT% --threads=4 app:app

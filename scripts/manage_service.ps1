@@ -17,6 +17,7 @@ $SERVICE_NAME = "ADPasswordReset"
 $LOG_DIR      = "C:\Project\ldap-server\logs"
 $FLASK_PORT   = 5000
 $Action       = if ($args[0]) { $args[0].ToLower() } else { "status" }
+$HOST_SERVER  = "0.0.0.0"  # Thay bang IP Server hoac hostname cua server
 
 function Show-Status {
     $svc = Get-Service -Name $SERVICE_NAME -ErrorAction SilentlyContinue
@@ -30,7 +31,7 @@ function Show-Status {
     Write-Host "  Trang thai : $($svc.Status)" -ForegroundColor $color
     Write-Host "  StartType  : $($svc.StartType)" -ForegroundColor White
     try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$FLASK_PORT/api/health" -UseBasicParsing -TimeoutSec 5
+        $resp = Invoke-WebRequest -Uri "http://$HOST_SERVER:$FLASK_PORT/api/health" -UseBasicParsing -TimeoutSec 5
         Write-Host "  Flask API  : OK" -ForegroundColor Green
     } catch {
         Write-Host "  Flask API  : Khong phan hoi" -ForegroundColor Red

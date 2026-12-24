@@ -31,6 +31,7 @@ $IIS_SITE     = "ADPasswordReset"
 $IIS_ROOT     = "C:\Project\pwreset"
 $LOG_DIR      = "$BASE_DIR\logs"
 $FLASK_PORT   = 5000
+$HOST_SERVER  = "0.0.0.0"  # Thay bang IP Server hoac hostname cua server
 
 # Python - duong dan chinh xac den python.exe thuc su
 $PYTHON_EXE = "C:\Users\boint\AppData\Local\Programs\Python\Python314\python.exe"
@@ -121,7 +122,7 @@ if (-not (Test-Path $LOG_DIR)) {
 
 # Chay Python truc tiep voi waitress
 & $NSSM_EXE install $SERVICE_NAME $PYTHON_EXE
-& $NSSM_EXE set $SERVICE_NAME AppParameters "-m waitress --host=127.0.0.1 --port=$FLASK_PORT --threads=4 app:app"
+& $NSSM_EXE set $SERVICE_NAME AppParameters "-m waitress --host=$HOST_SERVER --port=$FLASK_PORT --threads=4 app:app"
 & $NSSM_EXE set $SERVICE_NAME AppDirectory $BASE_DIR
 & $NSSM_EXE set $SERVICE_NAME DisplayName "AD Password Reset Service"
 & $NSSM_EXE set $SERVICE_NAME Description "Self-service AD password reset - ACT Telecommunications"
@@ -150,10 +151,10 @@ if ($svc.Status -eq 'Running') {
 }
 
 try {
-    $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$FLASK_PORT/api/health" -UseBasicParsing -TimeoutSec 10
+    $resp = Invoke-WebRequest -Uri "http://$HOST_SERVER:$FLASK_PORT/api/health" -UseBasicParsing -TimeoutSec 10
     Write-Ok "Flask phan hoi OK: $($resp.StatusCode)"
 } catch {
-    Write-Warn "Flask chua phan hoi - kiem tra sau: curl http://127.0.0.1:$FLASK_PORT/api/health"
+    Write-Warn "Flask chua phan hoi - kiem tra sau: curl http://$HOST_SERVER:$FLASK_PORT/api/health"
 }
 
 # ==============================================================================
@@ -195,7 +196,7 @@ $webCfg = '<?xml version="1.0" encoding="UTF-8"?>' + "`r`n"
 $webCfg += '<configuration><system.webServer><rewrite><rules>' + "`r`n"
 $webCfg += '  <rule name="Proxy to Flask" stopProcessing="true">' + "`r`n"
 $webCfg += '    <match url="(.*)" />' + "`r`n"
-$webCfg += "    <action type=`"Rewrite`" url=`"http://127.0.0.1:$FLASK_PORT/{R:1}`" />" + "`r`n"
+$webCfg += "    <action type=`"Rewrite`" url=`"http://$HOST_SERVER:$FLASK_PORT/{R:1}`" />" + "`r`n"
 $webCfg += '  </rule>' + "`r`n"
 $webCfg += '</rules></rewrite><httpErrors existingResponse="PassThrough" /></system.webServer></configuration>'
 
@@ -232,8 +233,8 @@ Write-Host ""
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  Cai dat hoan tat!" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
-Write-Host "  Truy cap:        http://<IP-Server>"                        -ForegroundColor White
-Write-Host "  Kiem tra Flask:  curl http://127.0.0.1:$FLASK_PORT/api/health" -ForegroundColor White
+Write-Host "  Truy cap:        http://$HOST_SERVER"                        -ForegroundColor White
+Write-Host "  Kiem tra Flask:  curl http://$HOST_SERVER:$FLASK_PORT/api/health" -ForegroundColor White
 Write-Host "  Xem log:         $LOG_DIR\"                                 -ForegroundColor White
 Write-Host "  Quan ly service: .\manage_service.ps1 status"              -ForegroundColor White
 Write-Host ""
