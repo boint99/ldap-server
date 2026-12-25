@@ -12,16 +12,16 @@ Xây dựng lại giao diện bằng React (Vite), giữ nguyên UI/UX hiện t�
 
 Những điểm cần nhớ khi triển khai — đã đối chiếu với `app.py`, `config.py`, `mailer.py`, `otp_store.py`:
 
-| Điểm | Hiện trạng | Việc cần làm cho v2 |
-| --- | --- | --- |
-| Giới hạn truy cập | `@require_internal_ip` (theo `ALLOWED_IPS` trong `.env`) đã có | Áp dụng cho endpoint public mới; viết thêm `@require_admin` cho admin |
-| `_find_user` | Đã trả `dn, display_name, mail, uac` | Thêm `pwdLastSet` vào `attributes` để tính expiry; `uac` dùng cho check disabled |
-| OTP store | `generate/check/verify/seconds_remaining/cleanup_expired`, `threading.Lock` | `token_store.py` copy đúng pattern này |
-| Mailer | **Chỉ có `send_otp()`** | Thêm `send_reset_link()`, `send_expiry_reminder()` cùng file |
-| CORS | `CORS(app)` mở tất cả — **không chạy với cookie** | Đổi sang `supports_credentials=True` + origin cụ thể |
-| Session | Chưa có; chỉ có `SECRET_KEY` | Thêm Flask session + cấu hình cookie (8h, HttpOnly, SameSite) |
-| Khởi động | `_check_ldap_on_startup()` rồi `app.run()` | Thêm `init_db()` + `start_scheduler()` trước khi serve |
-| Python | 3.14 trên server | `datetime.utcfromtimestamp` đã deprecated → dùng `fromtimestamp(ts, tz=utc)` |
+| Điểm              | Hiện trạng                                                                  | Việc cần làm cho v2                                                              |
+| ----------------- | --------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Giới hạn truy cập | `@require_internal_ip` (theo `ALLOWED_IPS` trong `.env`) đã có              | Áp dụng cho endpoint public mới; viết thêm `@require_admin` cho admin            |
+| `_find_user`      | Đã trả `dn, display_name, mail, uac`                                        | Thêm `pwdLastSet` vào `attributes` để tính expiry; `uac` dùng cho check disabled |
+| OTP store         | `generate/check/verify/seconds_remaining/cleanup_expired`, `threading.Lock` | `token_store.py` copy đúng pattern này                                           |
+| Mailer            | **Chỉ có `send_otp()`**                                                     | Thêm `send_reset_link()`, `send_expiry_reminder()` cùng file                     |
+| CORS              | `CORS(app)` mở tất cả — **không chạy với cookie**                           | Đổi sang `supports_credentials=True` + origin cụ thể                             |
+| Session           | Chưa có; chỉ có `SECRET_KEY`                                                | Thêm Flask session + cấu hình cookie (8h, HttpOnly, SameSite)                    |
+| Khởi động         | `_check_ldap_on_startup()` rồi `app.run()`                                  | Thêm `init_db()` + `start_scheduler()` trước khi serve                           |
+| Python            | 3.14 trên server                                                            | `datetime.utcfromtimestamp` đã deprecated → dùng `fromtimestamp(ts, tz=utc)`     |
 
 ---
 
@@ -315,6 +315,7 @@ apscheduler>=3.10
 ```
 
 > **Phụ thuộc — các hàm phải viết trước** (dùng chung cho scheduler + endpoints admin):
+>
 > - `ldap_service.get_all_users_expiry()` → trả list user (username, email, expiry_date, status) — query toàn bộ user AD, tính expiry bằng `calc_expiry` + `get_max_password_age`
 > - `mailer.send_expiry_reminder(email, display_name, expiry_date, days_left, app_url)` → **mới trong mailer.py** (mailer.py hiện chỉ có `send_otp`)
 > - `mailer.send_reset_link(email, display_name, link, by_admin=False)` → **mới trong mailer.py** (cho 11a/11b)
@@ -568,15 +569,15 @@ def get_max_password_age(conn) -> int:
 
 ### Phân chia lưu trữ
 
-| Dữ liệu                  | Lưu ở đâu               |
-| ------------------------ | ----------------------- |
+| Dữ liệu                                                 | Lưu ở đâu                                                      |
+| ------------------------------------------------------- | -------------------------------------------------------------- |
 | **Cache user AD** (username, dn, mail, uac, pwdLastSet) | **SQLite `ad_users`** — sync định kỳ, tránh query AD nhiều lần |
-| OTP (5 phút)             | In-memory `otp_store`   |
-| Reset token (30-60 phút) | In-memory `token_store` |
-| **Lịch sử reset**        | **SQLite `reset_logs`** |
-| **Cài đặt admin**        | **SQLite `settings`**   |
-| Admin session            | Flask session cookie    |
-| Đổi mật khẩu (ghi)       | **Luôn bind AD live** — không dùng cache cho đường ghi |
+| OTP (5 phút)                                            | In-memory `otp_store`                                          |
+| Reset token (30-60 phút)                                | In-memory `token_store`                                        |
+| **Lịch sử reset**                                       | **SQLite `reset_logs`**                                        |
+| **Cài đặt admin**                                       | **SQLite `settings`**                                          |
+| Admin session                                           | Flask session cookie                                           |
+| Đổi mật khẩu (ghi)                                      | **Luôn bind AD live** — không dùng cache cho đường ghi         |
 
 ### Cache user AD (`ad_users`) — đã triển khai
 
@@ -810,22 +811,22 @@ CORS(app, supports_credentials=True, origins=[
 
 ## Lộ trình triển khai
 
-| Giai đoạn | Việc cần làm                                                      | Ưu tiên    |
-| --------- | ----------------------------------------------------------------- | ---------- |
-| **0**     | ✅ db.py + SQLite (reset_logs/settings) + cache ad_users + ldap_service.refresh_cache + tích hợp app.py | Xong |
-| **1**     | Setup Vite + React + Ant Design + Redux Toolkit                   | Bắt buộc   |
-| **2**     | Public page: port 3 bước từ v1 (giữ nguyên CSS)                   | Bắt buộc   |
-| **3**     | OtpCountdown SVG + PasswordStrength bar                           | Cao        |
-| **4**     | ✅ Backend admin: login (bind+group)/logout/me + require_admin + session + CORS creds | Xong |
-| **5**     | Admin login page + PrivateRoute (React)                           | Cao        |
-| **6**     | ✅ Backend: /api/admin/dashboard (stats) — còn phần React         | Backend xong |
-| **7**     | ✅ Backend: /api/admin/users (cache + expiry) + refresh-cache — còn React | Backend xong |
-| **8**     | ✅ Backend: /api/admin/settings GET/POST + mailer.send_expiry_reminder — còn React form | Backend xong |
-| **9**     | ✅ Backend: /api/admin/logs (filter + phân trang) — còn React + export CSV | Backend xong |
-| **10**    | ✅ Mobile UX: public.css media queries (chống iOS zoom, touch target, OTP numpad), admin hamburger + responsive layout | Xong |
-| **11a**   | ✅ Backend: token_store + request/verify/reset-with-token — còn UI "Quên MK?" | Backend xong |
-| **11b**   | ✅ Backend: /api/admin/send-reset-link — còn nút React             | Backend xong |
-| **11c**   | ✅ scheduler.py + APScheduler + notify_logs chống gửi trùng       | Xong |
+| Giai đoạn | Việc cần làm                                                                                                           | Ưu tiên      |
+| --------- | ---------------------------------------------------------------------------------------------------------------------- | ------------ |
+| **0**     | ✅ db.py + SQLite (reset_logs/settings) + cache ad_users + ldap_service.refresh_cache + tích hợp app.py                | Xong         |
+| **1**     | Setup Vite + React + Ant Design + Redux Toolkit                                                                        | Bắt buộc     |
+| **2**     | Public page: port 3 bước từ v1 (giữ nguyên CSS)                                                                        | Bắt buộc     |
+| **3**     | OtpCountdown SVG + PasswordStrength bar                                                                                | Cao          |
+| **4**     | ✅ Backend admin: login (bind+group)/logout/me + require_admin + session + CORS creds                                  | Xong         |
+| **5**     | Admin login page + PrivateRoute (React)                                                                                | Cao          |
+| **6**     | ✅ Backend: /api/admin/dashboard (stats) — còn phần React                                                              | Backend xong |
+| **7**     | ✅ Backend: /api/admin/users (cache + expiry) + refresh-cache — còn React                                              | Backend xong |
+| **8**     | ✅ Backend: /api/admin/settings GET/POST + mailer.send_expiry_reminder — còn React form                                | Backend xong |
+| **9**     | ✅ Backend: /api/admin/logs (filter + phân trang) — còn React + export CSV                                             | Backend xong |
+| **10**    | ✅ Mobile UX: public.css media queries (chống iOS zoom, touch target, OTP numpad), admin hamburger + responsive layout | Xong         |
+| **11a**   | ✅ Backend: token_store + request/verify/reset-with-token — còn UI "Quên MK?"                                          | Backend xong |
+| **11b**   | ✅ Backend: /api/admin/send-reset-link — còn nút React                                                                 | Backend xong |
+| **11c**   | ✅ scheduler.py + APScheduler + notify_logs chống gửi trùng                                                            | Xong         |
 
 ---
 
