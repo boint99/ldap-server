@@ -11,6 +11,7 @@ from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
 import threading
 
 import otp_store
+import token_store
 import mailer
 import db
 import ldap_service
@@ -37,6 +38,13 @@ db.init_db()
 # Nạp cache user AD trong thread nền (non-fatal, không block startup/serving)
 threading.Thread(target=ldap_service.refresh_cache, name="warm-user-cache",
                  daemon=True).start()
+
+# Khởi động APScheduler gửi email nhắc hết hạn (non-fatal)
+try:
+    import scheduler as _scheduler_mod
+    _scheduler_mod.start_scheduler(app)
+except Exception as _exc:
+    logger.warning("Không thể khởi động scheduler: %s", _exc)
 
 
 def require_internal_ip(f):
@@ -175,6 +183,43 @@ def _validate_password(password: str, username: str,
 def _reset_ad_password(conn: Connection, user_dn: str, new_password: str) -> bool:
     unicode_pass = f'"{new_password}"'.encode("utf-16-le")
     return conn.modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [unicode_pass])]})
+
+
+def _reset_for_username(username: str, new_password: str, ip: str) -> tuple[dict, int]:
+    """Tìm user (live) → validate → reset AD → ghi log. Trả về (json, http_status)."""
+    try:
+        conn = _get_connection()
+        user = _find_user(conn, username)
+        if not user:
+            conn.unbind()
+            return {"success": False, "message": f"Không tìm thấy user: {username}"}, 404
+        db.upsert_user(user)
+
+        pw_error = _validate_password(new_password, username, user["mail"], user["display_name"])
+        if pw_error:
+            conn.unbind()
+            db.log_reset(username, ip, "fail", reason=pw_error)
+            return {"success": False, "message": pw_error}, 400
+
+        success = _reset_ad_password(conn, user["dn"], new_password)
+        ldap_result = dict(conn.result)
+        conn.unbind()
+
+        if success:
+            logger.info("Password reset SUCCESS | user=%s | ip=%s", username, ip)
+            db.log_reset(username, ip, "success")
+            return {"success": True,
+                    "message": f"Đã reset mật khẩu cho {user['display_name']} ({username})"}, 200
+
+        message = _map_ldap_error(ldap_result.get("description", ""), ldap_result)
+        logger.warning("Password reset FAILED | user=%s | ldap=%s", username, ldap_result)
+        db.log_reset(username, ip, "fail", reason=message)
+        return {"success": False, "message": message}, 400
+
+    except Exception as exc:
+        logger.error("reset error: %s", exc)
+        db.log_reset(username, ip, "fail", reason="Lỗi kết nối AD")
+        return {"success": False, "message": "Lỗi kết nối đến máy chủ AD"}, 500
 
 
 def _map_ldap_error(description: str, result: dict) -> str:
@@ -331,6 +376,80 @@ def otp_status():
 
 
 # --------------------------------------------------------------------------- #
+#  Đổi mật khẩu qua link (token) — 11a
+# --------------------------------------------------------------------------- #
+def _reset_link_url(raw_token: str) -> str:
+    base = (db.get_setting("app_url") or AppConfig.APP_URL).rstrip("/")
+    return f"{base}/?token={raw_token}"
+
+
+@app.route("/api/request-reset-link", methods=["POST"])
+@require_internal_ip
+def request_reset_link():
+    token_store.cleanup_expired()
+    data = request.get_json(silent=True) or {}
+    username = data.get("username", "").strip()
+    if not username:
+        return jsonify({"success": False, "message": "Thiếu username"}), 400
+
+    wait = token_store.cooldown(username)
+    if wait > 0:
+        return jsonify({"success": False, "message": f"Vui lòng chờ {wait} giây trước khi gửi lại"}), 429
+
+    try:
+        user = _lookup_user(username)
+    except Exception as exc:
+        logger.error("request-reset-link ldap error: %s", exc)
+        return jsonify({"success": False, "message": "Lỗi kết nối LDAP"}), 500
+
+    if not user:
+        return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
+    if not user["mail"]:
+        return jsonify({"success": False,
+                        "message": "Tài khoản chưa có email, vui lòng liên hệ quản trị viên"}), 400
+
+    raw = token_store.create(user["username"], ttl_seconds=1800)
+    sent, mail_err = mailer.send_reset_link(user["mail"], user["display_name"],
+                                            _reset_link_url(raw), by_admin=False, ttl_minutes=30)
+    if not sent:
+        return jsonify({"success": False, "message": mail_err}), 500
+
+    at = user["mail"].find("@")
+    masked = (user["mail"][:2] + "*" * max(1, at - 2) + user["mail"][at:]) if at > 0 else "***"
+    logger.info("Reset-link requested | user=%s", user["username"])
+    return jsonify({"success": True, "message": f"Đã gửi link đổi mật khẩu đến {masked}"})
+
+
+@app.route("/api/verify-reset-token", methods=["GET"])
+@require_internal_ip
+def verify_reset_token():
+    token = request.args.get("token", "").strip()
+    username = token_store.verify(token) if token else None
+    if not username:
+        return jsonify({"valid": False, "message": "Link không hợp lệ hoặc đã hết hạn"}), 400
+    user = db.get_cached_user(username)
+    return jsonify({"valid": True, "username": username,
+                    "display_name": user["display_name"] if user else username})
+
+
+@app.route("/api/reset-with-token", methods=["POST"])
+@require_internal_ip
+def reset_with_token():
+    data = request.get_json(silent=True) or {}
+    token = data.get("token", "").strip()
+    new_password = data.get("new_password", "")
+    if not token or not new_password:
+        return jsonify({"success": False, "message": "Thiếu token hoặc mật khẩu"}), 400
+
+    username = token_store.consume(token)
+    if not username:
+        return jsonify({"success": False, "message": "Link không hợp lệ hoặc đã hết hạn"}), 400
+
+    result, status = _reset_for_username(username, new_password, request.remote_addr)
+    return jsonify(result), status
+
+
+# --------------------------------------------------------------------------- #
 #  Admin API
 # --------------------------------------------------------------------------- #
 @app.route("/api/admin/login", methods=["POST"])
@@ -471,6 +590,68 @@ def admin_refresh_cache():
     if count < 0:
         return jsonify({"success": False, "message": "Không thể kết nối AD để sync"}), 502
     return jsonify({"success": True, "synced": count})
+
+
+# Các key cấu hình được phép sửa qua API
+_EDITABLE_SETTINGS = {"notify_enabled", "notify_days", "notify_hour", "app_url"}
+
+
+@app.route("/api/admin/settings", methods=["GET"])
+@require_admin
+def admin_get_settings():
+    return jsonify({"success": True,
+                    "settings": {k: db.get_setting(k) for k in _EDITABLE_SETTINGS}})
+
+
+@app.route("/api/admin/settings", methods=["POST"])
+@require_admin
+def admin_save_settings():
+    data = request.get_json(silent=True) or {}
+    saved = {}
+    for key, value in data.items():
+        if key in _EDITABLE_SETTINGS:
+            db.set_setting(key, str(value))
+            saved[key] = str(value)
+    return jsonify({"success": True, "saved": saved})
+
+
+@app.route("/api/admin/notify-expiring-now", methods=["POST"])
+@require_admin
+def admin_notify_now():
+    from scheduler import notify_expiring_job
+    sent = notify_expiring_job()
+    return jsonify({"success": True, "sent": sent})
+
+
+@app.route("/api/admin/send-reset-link", methods=["POST"])
+@require_admin
+def admin_send_reset_link():
+    data = request.get_json(silent=True) or {}
+    username = data.get("username", "").strip()
+    if not username:
+        return jsonify({"success": False, "message": "Thiếu username"}), 400
+
+    try:
+        user = _lookup_user(username)
+    except Exception as exc:
+        logger.error("admin send-reset-link ldap error: %s", exc)
+        return jsonify({"success": False, "message": "Lỗi kết nối LDAP"}), 500
+
+    if not user:
+        return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
+    if not user["mail"]:
+        return jsonify({"success": False, "message": "Tài khoản chưa có email"}), 400
+
+    raw = token_store.create(user["username"], ttl_seconds=3600)
+    sent, mail_err = mailer.send_reset_link(user["mail"], user["display_name"],
+                                            _reset_link_url(raw), by_admin=True, ttl_minutes=60)
+    if not sent:
+        return jsonify({"success": False, "message": mail_err}), 500
+
+    at = user["mail"].find("@")
+    masked = (user["mail"][:2] + "*" * max(1, at - 2) + user["mail"][at:]) if at > 0 else "***"
+    logger.info("admin=%s sent reset-link to %s", session.get("admin_user"), user["username"])
+    return jsonify({"success": True, "message": f"Đã gửi link đến {masked}"})
 
 
 def _check_ldap_on_startup() -> None:

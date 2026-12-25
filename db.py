@@ -170,3 +170,26 @@ def get_all_cached_users() -> list[dict]:
 def cache_count() -> int:
     with get_db() as con:
         return con.execute("SELECT COUNT(*) FROM ad_users").fetchone()[0]
+
+
+# --------------------------------------------------------------------------- #
+#  Log email nhắc hết hạn (chống gửi trùng trong ngày)
+# --------------------------------------------------------------------------- #
+def already_notified_today(username: str, days_left: int) -> bool:
+    with get_db() as con:
+        row = con.execute(
+            """SELECT 1 FROM notify_logs
+               WHERE username=? AND days_left=?
+                 AND sent_at >= strftime('%Y-%m-%d 00:00:00','now','localtime')
+               LIMIT 1""",
+            (username, days_left),
+        ).fetchone()
+    return row is not None
+
+
+def log_notify(username: str, email: str, days_left: int) -> None:
+    with get_db() as con:
+        con.execute(
+            "INSERT INTO notify_logs (username, email, days_left) VALUES (?,?,?)",
+            (username, email, days_left),
+        )

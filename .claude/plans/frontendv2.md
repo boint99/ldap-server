@@ -818,12 +818,12 @@ CORS(app, supports_credentials=True, origins=[
 | **5**     | Admin login page + PrivateRoute (React)                           | Cao        |
 | **6**     | ✅ Backend: /api/admin/dashboard (stats) — còn phần React         | Backend xong |
 | **7**     | ✅ Backend: /api/admin/users (cache + expiry) + refresh-cache — còn React | Backend xong |
-| **8**     | Email notification 14 ngày + settings                             | Trung bình |
+| **8**     | ✅ Backend: /api/admin/settings GET/POST + mailer.send_expiry_reminder — còn React form | Backend xong |
 | **9**     | ✅ Backend: /api/admin/logs (filter + phân trang) — còn React + export CSV | Backend xong |
 | **10**    | Mobile UX improvements                                            | Thấp       |
-| **11a**   | token_store.py + request-reset-link endpoint + UI "Quên MK?" link | Trung bình |
-| **11b**   | Admin "Gửi link đổi MK" button + endpoint                         | Trung bình |
-| **11c**   | scheduler.py + APScheduler + tích hợp vào app.py                  | Thấp       |
+| **11a**   | ✅ Backend: token_store + request/verify/reset-with-token — còn UI "Quên MK?" | Backend xong |
+| **11b**   | ✅ Backend: /api/admin/send-reset-link — còn nút React             | Backend xong |
+| **11c**   | ✅ scheduler.py + APScheduler + notify_logs chống gửi trùng       | Xong |
 
 ---
 
