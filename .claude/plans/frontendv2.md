@@ -814,12 +814,12 @@ CORS(app, supports_credentials=True, origins=[
 | **1**     | Setup Vite + React + Ant Design + Redux Toolkit                   | Bắt buộc   |
 | **2**     | Public page: port 3 bước từ v1 (giữ nguyên CSS)                   | Bắt buộc   |
 | **3**     | OtpCountdown SVG + PasswordStrength bar                           | Cao        |
-| **4**     | Backend: admin login/logout/session middleware                    | Cao        |
-| **5**     | Admin login page + PrivateRoute                                   | Cao        |
-| **6**     | Admin Dashboard + thống kê                                        | Trung bình |
-| **7**     | AD Users table + tính expiry mật khẩu                             | Trung bình |
+| **4**     | ✅ Backend admin: login (bind+group)/logout/me + require_admin + session + CORS creds | Xong |
+| **5**     | Admin login page + PrivateRoute (React)                           | Cao        |
+| **6**     | ✅ Backend: /api/admin/dashboard (stats) — còn phần React         | Backend xong |
+| **7**     | ✅ Backend: /api/admin/users (cache + expiry) + refresh-cache — còn React | Backend xong |
 | **8**     | Email notification 14 ngày + settings                             | Trung bình |
-| **9**     | Reset log history + export CSV                                    | Thấp       |
+| **9**     | ✅ Backend: /api/admin/logs (filter + phân trang) — còn React + export CSV | Backend xong |
 | **10**    | Mobile UX improvements                                            | Thấp       |
 | **11a**   | token_store.py + request-reset-link endpoint + UI "Quên MK?" link | Trung bình |
 | **11b**   | Admin "Gửi link đổi MK" button + endpoint                         | Trung bình |

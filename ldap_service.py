@@ -4,7 +4,9 @@
 Mục đích: tránh query LDAP nhiều lần. Các luồng đọc (check-user, send-otp,
 danh sách admin) đọc từ cache; chỉ sync lại định kỳ hoặc khi cần.
 """
+import datetime
 import logging
+import re
 
 from ldap3 import ALL, Connection, Server, Tls
 
@@ -12,6 +14,13 @@ import db
 from config import LDAPConfig
 
 logger = logging.getLogger(__name__)
+
+# userAccountControl flags
+UAC_ACCOUNTDISABLE     = 0x0002
+UAC_DONT_EXPIRE_PASSWD = 0x10000
+
+# FILETIME: số khoảng 100ns giữa 1601-01-01 và 1970-01-01 (Unix epoch)
+_EPOCH_DIFF = 116444736000000000
 
 # Lọc tài khoản người dùng thật (bỏ computer account)
 _USER_FILTER = "(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))"
@@ -73,16 +82,79 @@ def _to_int(val) -> int:
         return 0
 
 
+def get_max_password_age(conn: Connection) -> int:
+    """maxPwdAge của domain là FILETIME ÂM. Trả về số ngày, 0 = không giới hạn."""
+    conn.search(LDAPConfig.BASE_DN, "(objectClass=domainDNS)",
+                attributes=["maxPwdAge"], search_scope="BASE")
+    if not conn.entries:
+        return 0
+    raw = _to_int(conn.entries[0].maxPwdAge.value if conn.entries[0].maxPwdAge else 0)
+    if raw == 0:
+        return 0
+    return abs(raw) // 10_000_000 // 86400
+
+
+def calc_expiry(pwd_last_set: int, max_age_days: int, uac: int = 0):
+    """Trả về (status, expiry_date).
+       status ∈ {'never','must_change','active'}; expiry_date=None nếu không áp dụng."""
+    if uac & UAC_DONT_EXPIRE_PASSWD:
+        return "never", None
+    if not pwd_last_set:
+        return "must_change", None
+    if not max_age_days:
+        return "never", None
+    ts = (pwd_last_set - _EPOCH_DIFF) / 10_000_000
+    changed = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
+    return "active", (changed + datetime.timedelta(days=max_age_days)).date()
+
+
+def authenticate_admin(username: str, password: str):
+    """Bind LDAP bằng chính credentials của admin + kiểm tra group.
+       Trả về dict user nếu hợp lệ, None nếu sai."""
+    safe = re.sub(r"[\\*()\x00/]", "", username)
+    upn = username if "@" in username else f"{safe}@{LDAPConfig.DOMAIN}"
+    tls = Tls(validate=LDAPConfig.ssl_context())
+    server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
+                    use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=ALL)
+    try:
+        conn = Connection(server, upn, password, auto_bind=True)   # sai mật khẩu → raise
+    except Exception as exc:
+        logger.info("admin login FAIL | user=%s | %s", username, exc)
+        return None
+
+    try:
+        conn.search(LDAPConfig.BASE_DN, f"(sAMAccountName={safe})",
+                    attributes=["sAMAccountName", "displayName", "mail", "memberOf"])
+        if not conn.entries:
+            return None
+        e = conn.entries[0]
+        groups = [str(g) for g in (e.memberOf.values if e.memberOf else [])]
+        if LDAPConfig.ADMIN_GROUP:
+            want = LDAPConfig.ADMIN_GROUP.lower()
+            if not any(want == g.lower() for g in groups):
+                logger.info("admin login DENIED (khong thuoc group) | user=%s", username)
+                return None
+        return {
+            "username":     str(e.sAMAccountName) if e.sAMAccountName else safe,
+            "display_name": str(e.displayName) if e.displayName else safe,
+            "mail":         str(e.mail) if e.mail else "",
+        }
+    finally:
+        conn.unbind()
+
+
 def refresh_cache() -> int:
-    """Kéo toàn bộ user AD → sync vào cache. Trả về số user đã sync.
+    """Kéo toàn bộ user AD → sync vào cache + lưu maxPwdAge. Trả về số user đã sync.
 
     Non-fatal: nếu AD lỗi, ghi warning và trả -1 (caller tự fallback)."""
     try:
         conn = _get_connection()
         users = fetch_all_users(conn)
+        max_age = get_max_password_age(conn)
         conn.unbind()
         count = db.bulk_sync_users(users)
-        logger.info("Cache user AD: đã sync %d user", count)
+        db.set_setting("max_pwd_age_days", str(max_age))
+        logger.info("Cache user AD: đã sync %d user, maxPwdAge=%d ngày", count, max_age)
         return count
     except Exception as exc:
         logger.warning("Không thể sync cache user AD: %s", exc)

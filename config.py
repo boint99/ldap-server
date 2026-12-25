@@ -5,6 +5,13 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+def _domain_from_base_dn(base_dn: str) -> str:
+    """DC=student,DC=local → student.local"""
+    parts = [p.split("=", 1)[1] for p in base_dn.split(",")
+             if p.strip().lower().startswith("dc=")]
+    return ".".join(parts)
+
+
 class LDAPConfig:
     SERVER = os.getenv("LDAP_SERVER", "ldaps://localhost")
     PORT = int(os.getenv("LDAP_PORT", 636))
@@ -13,6 +20,10 @@ class LDAPConfig:
     ADMIN_PASSWORD = os.getenv("LDAP_ADMIN_PASSWORD", "")
     USE_SSL = os.getenv("LDAP_USE_SSL", "true").lower() == "true"
     VERIFY_CERT = os.getenv("LDAP_VERIFY_CERT", "true").lower() == "true"
+    # Domain dùng để bind admin bằng UPN (username@domain)
+    DOMAIN = os.getenv("LDAP_DOMAIN", "") or _domain_from_base_dn(BASE_DN)
+    # Group AD được phép đăng nhập trang admin (so khớp với memberOf). Rỗng = tắt check group.
+    ADMIN_GROUP = os.getenv("LDAP_ADMIN_GROUP", "")
 
     @classmethod
     def ssl_context(cls):
@@ -28,4 +39,14 @@ class AppConfig:
         ip.strip()
         for ip in os.getenv("ALLOWED_IPS", "").split(",")
         if ip.strip()
+    ]
+    # URL trang đổi mật khẩu (điền vào email nhắc/reset-link)
+    APP_URL = os.getenv("APP_URL", "http://localhost")
+    # Phiên admin hết hạn sau (giờ)
+    SESSION_HOURS = int(os.getenv("SESSION_HOURS", 8))
+    # Origin được phép gọi API kèm cookie (dev React). Production qua IIS là same-origin.
+    CORS_ORIGINS = [
+        o.strip()
+        for o in os.getenv("CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173").split(",")
+        if o.strip()
     ]

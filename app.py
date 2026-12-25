@@ -1,10 +1,10 @@
 ﻿# -*- coding: utf-8 -*-
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import wraps
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, session
 from flask_cors import CORS
 from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
 
@@ -17,8 +17,15 @@ import ldap_service
 from config import AppConfig, LDAPConfig
 
 app = Flask(__name__)
-app.config["SECRET_KEY"] = AppConfig.SECRET_KEY
-CORS(app)
+app.config.update(
+    SECRET_KEY=AppConfig.SECRET_KEY,
+    PERMANENT_SESSION_LIFETIME=timedelta(hours=AppConfig.SESSION_HOURS),
+    SESSION_COOKIE_HTTPONLY=True,
+    SESSION_COOKIE_SAMESITE="Lax",
+    # SESSION_COOKIE_SECURE=True khi chạy HTTPS
+)
+# supports_credentials để gửi cookie session; production qua IIS là same-origin
+CORS(app, supports_credentials=True, origins=AppConfig.CORS_ORIGINS)
 
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s")
@@ -39,6 +46,27 @@ def require_internal_ip(f):
             return f(*args, **kwargs)
         if request.remote_addr not in AppConfig.ALLOWED_IPS:
             return jsonify({"success": False, "message": "Truy cập bị từ chối"}), 403
+        return f(*args, **kwargs)
+    return decorated
+
+
+def _is_account_disabled(username: str) -> bool:
+    """Kiểm tra cờ ACCOUNTDISABLE từ cache (không query AD)."""
+    user = db.get_cached_user(username)
+    if not user:
+        return False
+    return bool(user["uac"] & 0x0002)
+
+
+def require_admin(f):
+    @wraps(f)
+    def decorated(*args, **kwargs):
+        username = session.get("admin_user")
+        if not username:
+            return jsonify({"success": False, "message": "Chưa đăng nhập"}), 401
+        if _is_account_disabled(username):
+            session.clear()
+            return jsonify({"success": False, "message": "Tài khoản đã bị khóa"}), 403
         return f(*args, **kwargs)
     return decorated
 
@@ -300,6 +328,149 @@ def otp_status():
     if not username:
         return jsonify({"seconds": 0}), 400
     return jsonify({"seconds": otp_store.seconds_remaining(username)})
+
+
+# --------------------------------------------------------------------------- #
+#  Admin API
+# --------------------------------------------------------------------------- #
+@app.route("/api/admin/login", methods=["POST"])
+@require_internal_ip
+def admin_login():
+    data = request.get_json(silent=True) or {}
+    username = data.get("username", "").strip()
+    password = data.get("password", "")
+    if not username or not password:
+        return jsonify({"success": False, "message": "Thiếu tên đăng nhập hoặc mật khẩu"}), 400
+
+    user = ldap_service.authenticate_admin(username, password)
+    if not user:
+        return jsonify({"success": False, "message": "Sai thông tin đăng nhập hoặc không có quyền"}), 401
+
+    session.permanent = True
+    session["admin_user"] = user["username"]
+    logger.info("admin login OK | user=%s | ip=%s", user["username"], request.remote_addr)
+    return jsonify({"success": True, "user": {"username": user["username"],
+                                              "display_name": user["display_name"]}})
+
+
+@app.route("/api/admin/logout", methods=["POST"])
+def admin_logout():
+    session.clear()
+    return jsonify({"success": True})
+
+
+@app.route("/api/admin/me", methods=["GET"])
+@require_admin
+def admin_me():
+    username = session["admin_user"]
+    cached = db.get_cached_user(username)
+    return jsonify({"success": True, "user": {
+        "username": username,
+        "display_name": cached["display_name"] if cached else username,
+    }})
+
+
+def _user_with_expiry(user: dict, max_age_days: int) -> dict:
+    status, expiry = ldap_service.calc_expiry(
+        user["pwd_last_set"], max_age_days, user["uac"])
+    days_left = (expiry - datetime.utcnow().date()).days if expiry else None
+    return {
+        "username":      user["username"],
+        "display_name":  user["display_name"],
+        "mail":          user["mail"],
+        "disabled":      bool(user["uac"] & 0x0002),
+        "status":        status,          # never | must_change | active
+        "expiry_date":   expiry.isoformat() if expiry else None,
+        "days_left":     days_left,
+    }
+
+
+@app.route("/api/admin/users", methods=["GET"])
+@require_admin
+def admin_users():
+    max_age = int(db.get_setting("max_pwd_age_days") or 0)
+    users = [_user_with_expiry(u, max_age) for u in db.get_all_cached_users()]
+    return jsonify({"success": True, "max_pwd_age_days": max_age,
+                    "total": len(users), "users": users})
+
+
+@app.route("/api/admin/logs", methods=["GET"])
+@require_admin
+def admin_logs():
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+        per_page = min(200, max(1, int(request.args.get("per_page", 50))))
+    except ValueError:
+        page, per_page = 1, 50
+    username = request.args.get("username", "").strip()
+    date = request.args.get("date", "").strip()      # YYYY-MM-DD
+
+    where, params = [], []
+    if username:
+        where.append("username LIKE ?"); params.append(f"%{username}%")
+    if date:
+        where.append("created_at LIKE ?"); params.append(f"{date}%")
+    sql_where = ("WHERE " + " AND ".join(where)) if where else ""
+    offset = (page - 1) * per_page
+
+    with db.get_db() as con:
+        total = con.execute(
+            f"SELECT COUNT(*) FROM reset_logs {sql_where}", params).fetchone()[0]
+        rows = con.execute(
+            f"SELECT * FROM reset_logs {sql_where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            params + [per_page, offset]).fetchall()
+
+    return jsonify({"success": True, "total": total, "page": page, "per_page": per_page,
+                    "logs": [dict(r) for r in rows]})
+
+
+@app.route("/api/admin/dashboard", methods=["GET"])
+@require_admin
+def admin_dashboard():
+    max_age = int(db.get_setting("max_pwd_age_days") or 0)
+    today = datetime.utcnow().date()
+    week_ago = (today - timedelta(days=7)).isoformat()
+
+    with db.get_db() as con:
+        resets_today = con.execute(
+            "SELECT COUNT(*) FROM reset_logs WHERE status='success' AND created_at LIKE ?",
+            (f"{today.isoformat()}%",)).fetchone()[0]
+        resets_week = con.execute(
+            "SELECT COUNT(*) FROM reset_logs WHERE status='success' AND created_at >= ?",
+            (week_ago,)).fetchone()[0]
+        fails_today = con.execute(
+            "SELECT COUNT(*) FROM reset_logs WHERE status='fail' AND created_at LIKE ?",
+            (f"{today.isoformat()}%",)).fetchone()[0]
+
+    expiring = expired = 0
+    for u in db.get_all_cached_users():
+        if u["uac"] & 0x0002:        # bỏ qua account disabled
+            continue
+        status, expiry = ldap_service.calc_expiry(u["pwd_last_set"], max_age, u["uac"])
+        if status != "active" or not expiry:
+            continue
+        d = (expiry - today).days
+        if d < 0:
+            expired += 1
+        elif d <= 14:
+            expiring += 1
+
+    return jsonify({"success": True,
+                    "resets_today": resets_today,
+                    "resets_week": resets_week,
+                    "fails_today": fails_today,
+                    "total_users": db.cache_count(),
+                    "expiring_soon": expiring,      # ≤14 ngày
+                    "expired": expired})
+
+
+@app.route("/api/admin/refresh-cache", methods=["POST"])
+@require_admin
+def admin_refresh_cache():
+    count = ldap_service.refresh_cache()
+    if count < 0:
+        return jsonify({"success": False, "message": "Không thể kết nối AD để sync"}), 502
+    return jsonify({"success": True, "synced": count})
 
 
 def _check_ldap_on_startup() -> None:
