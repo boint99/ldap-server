@@ -22,8 +22,15 @@ class LDAPConfig:
     VERIFY_CERT = os.getenv("LDAP_VERIFY_CERT", "true").lower() == "true"
     # Domain dùng để bind admin bằng UPN (username@domain)
     DOMAIN = os.getenv("LDAP_DOMAIN", "") or _domain_from_base_dn(BASE_DN)
-    # Group AD được phép đăng nhập trang admin (so khớp với memberOf). Rỗng = tắt check group.
+    # Group AD được phép đăng nhập trang admin (DN đầy đủ, khớp cả nested). Rỗng = không dùng group.
     ADMIN_GROUP = os.getenv("LDAP_ADMIN_GROUP", "")
+    # Danh sách sAMAccountName được phép đăng nhập admin (cách nhau dấu phẩy). Rỗng = không dùng allowlist.
+    ADMIN_USERS = [
+        u.strip()
+        for u in os.getenv("LDAP_ADMIN_USERS", "").split(",")
+        if u.strip()
+    ]
+    # Nếu CẢ ADMIN_GROUP lẫn ADMIN_USERS đều rỗng → cho phép mọi tài khoản AD hợp lệ (mở).
 
     @classmethod
     def ssl_context(cls):

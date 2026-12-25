@@ -108,9 +108,34 @@ def calc_expiry(pwd_last_set: int, max_age_days: int, uac: int = 0):
     return "active", (changed + datetime.timedelta(days=max_age_days)).date()
 
 
+# OID matching rule "in chain" → khớp cả group lồng nhau (nested membership)
+_LDAP_MATCHING_RULE_IN_CHAIN = "1.2.840.113556.1.4.1941"
+
+
+def _is_authorized_admin(conn: Connection, sam: str) -> bool:
+    """Quyền admin nếu: không cấu hình gì (mở), HOẶC nằm trong ADMIN_USERS,
+       HOẶC là thành viên (kể cả nested) của ADMIN_GROUP."""
+    users = LDAPConfig.ADMIN_USERS
+    group = LDAPConfig.ADMIN_GROUP
+    if not users and not group:
+        return True                                  # chưa giới hạn → mở
+    if users and sam.lower() in [u.lower() for u in users]:
+        return True
+    if group:
+        safe = re.sub(r"[\\*()\x00/]", "", sam)
+        conn.search(
+            LDAPConfig.BASE_DN,
+            f"(&(sAMAccountName={safe})(memberOf:{_LDAP_MATCHING_RULE_IN_CHAIN}:={group}))",
+            attributes=["cn"],
+        )
+        if conn.entries:
+            return True
+    return False
+
+
 def authenticate_admin(username: str, password: str):
-    """Bind LDAP bằng chính credentials của admin + kiểm tra group.
-       Trả về dict user nếu hợp lệ, None nếu sai."""
+    """Bind LDAP bằng chính credentials của admin + kiểm tra quyền (group/user).
+       Trả về dict user nếu hợp lệ, None nếu sai mật khẩu hoặc không có quyền."""
     safe = re.sub(r"[\\*()\x00/]", "", username)
     upn = username if "@" in username else f"{safe}@{LDAPConfig.DOMAIN}"
     tls = Tls(validate=LDAPConfig.ssl_context())
@@ -124,19 +149,17 @@ def authenticate_admin(username: str, password: str):
 
     try:
         conn.search(LDAPConfig.BASE_DN, f"(sAMAccountName={safe})",
-                    attributes=["sAMAccountName", "displayName", "mail", "memberOf"])
+                    attributes=["sAMAccountName", "displayName", "mail"])
         if not conn.entries:
             return None
         e = conn.entries[0]
-        groups = [str(g) for g in (e.memberOf.values if e.memberOf else [])]
-        if LDAPConfig.ADMIN_GROUP:
-            want = LDAPConfig.ADMIN_GROUP.lower()
-            if not any(want == g.lower() for g in groups):
-                logger.info("admin login DENIED (khong thuoc group) | user=%s", username)
-                return None
+        real_sam = str(e.sAMAccountName) if e.sAMAccountName else safe
+        if not _is_authorized_admin(conn, real_sam):
+            logger.info("admin login DENIED (khong du quyen) | user=%s", username)
+            return None
         return {
-            "username":     str(e.sAMAccountName) if e.sAMAccountName else safe,
-            "display_name": str(e.displayName) if e.displayName else safe,
+            "username":     real_sam,
+            "display_name": str(e.displayName) if e.displayName else real_sam,
             "mail":         str(e.mail) if e.mail else "",
         }
     finally:
