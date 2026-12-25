@@ -255,6 +255,10 @@ export default function ResetPage({ view = "home" }) {
   const [step, setStep] = useState(1);
   const [token, setToken] = useState("");
 
+  useEffect(() => {
+    document.title = "Trung Tâm Dịch Vụ CNTT";
+  }, []);
+
   const [username, setUsername] = useState("");
   const [userInfo, setUserInfo] = useState(null); // {display_name, mail}
   const [canSend, setCanSend] = useState(false);
@@ -585,7 +589,7 @@ export default function ResetPage({ view = "home" }) {
   const cdStr = `${Math.floor(countdown / 60)}:${(countdown % 60).toString().padStart(2, "0")}`;
 
   const TITLES = {
-    home: "Quản Lý Tài Khoản Tập Trung",
+    home: "Trung Tâm Dịch Vụ CNTT",
     change: "Đổi Mật Khẩu",
     forgot: "Quên Mật Khẩu",
     token: "Đặt Lại Mật Khẩu",

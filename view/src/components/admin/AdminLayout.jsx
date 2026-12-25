@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Layout, Menu, Button, Typography, Grid } from "antd";
 import {
   DashboardOutlined,
@@ -31,6 +31,10 @@ export default function AdminLayout() {
   const screens = useBreakpoint();
   const [collapsed, setCollapsed] = useState(false);
 
+  useEffect(() => {
+    document.title = "CNTT - Quản Trị Hệ Thống";
+  }, []);
+
   const logout = async () => {
     await api.post("/api/admin/logout", {});
     dispatch(clearAuth());
@@ -59,7 +63,9 @@ export default function AdminLayout() {
           }}
         >
           <img src="/images/logo.png" alt="logo" style={{ height: 28 }} />
-          {!collapsed && <span>Active Directory</span>}
+          {!collapsed && (
+            <span style={{ fontSize: 13, lineHeight: 1.25 }}>CNTT - Quản Trị Hệ Thống</span>
+          )}
         </div>
         <Menu
           theme="dark"

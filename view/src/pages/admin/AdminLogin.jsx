@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { Card, Form, Input, Button, Typography, message } from "antd";
 import { UserOutlined, LockOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router-dom";
@@ -10,6 +10,10 @@ export default function AdminLogin() {
   const navigate = useNavigate();
   const dispatch = useDispatch();
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    document.title = "CNTT - Quản Trị Hệ Thống";
+  }, []);
 
   const onFinish = async (values) => {
     setLoading(true);
@@ -44,7 +48,7 @@ export default function AdminLogin() {
         <div style={{ textAlign: "center", marginBottom: 24 }}>
           <img src="/images/logo.png" alt="logo" style={{ height: 44 }} />
           <Typography.Title level={4} style={{ marginTop: 12, marginBottom: 0 }}>
-            Quản trị — Reset Mật Khẩu
+            CNTT - Quản Trị Hệ Thống
           </Typography.Title>
           <Typography.Text type="secondary">Đăng nhập bằng tài khoản AD</Typography.Text>
         </div>
