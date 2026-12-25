@@ -6,6 +6,7 @@ import {
   FileTextOutlined,
   SettingOutlined,
   LogoutOutlined,
+  MenuOutlined,
 } from "@ant-design/icons";
 import { Outlet, useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
@@ -65,27 +66,40 @@ export default function AdminLayout() {
           mode="inline"
           selectedKeys={[location.pathname]}
           items={ITEMS}
-          onClick={({ key }) => navigate(key)}
+          onClick={({ key }) => {
+            navigate(key);
+            if (screens.xs) setCollapsed(true);   // đóng menu sau khi chọn trên mobile
+          }}
         />
       </Sider>
       <Layout>
         <Header
           style={{
             background: "#fff",
-            padding: "0 20px",
+            padding: screens.xs ? "0 12px" : "0 20px",
             display: "flex",
             alignItems: "center",
-            justifyContent: "flex-end",
-            gap: 16,
+            justifyContent: "space-between",
+            gap: 12,
             boxShadow: "0 1px 4px rgba(0,0,0,0.08)",
           }}
         >
-          <Typography.Text strong>{user?.display_name || user?.username}</Typography.Text>
-          <Button icon={<LogoutOutlined />} onClick={logout}>
-            Đăng xuất
-          </Button>
+          <Button
+            type="text"
+            icon={<MenuOutlined />}
+            onClick={() => setCollapsed((c) => !c)}
+            aria-label="Menu"
+          />
+          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
+            <Typography.Text strong ellipsis style={{ maxWidth: screens.xs ? 110 : 240 }}>
+              {user?.display_name || user?.username}
+            </Typography.Text>
+            <Button icon={<LogoutOutlined />} onClick={logout}>
+              {screens.xs ? "" : "Đăng xuất"}
+            </Button>
+          </div>
         </Header>
-        <Content style={{ margin: 16 }}>
+        <Content style={{ margin: screens.xs ? 8 : 16 }}>
           <Outlet />
         </Content>
       </Layout>

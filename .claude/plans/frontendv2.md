@@ -822,7 +822,7 @@ CORS(app, supports_credentials=True, origins=[
 | **7**     | ✅ Backend: /api/admin/users (cache + expiry) + refresh-cache — còn React | Backend xong |
 | **8**     | ✅ Backend: /api/admin/settings GET/POST + mailer.send_expiry_reminder — còn React form | Backend xong |
 | **9**     | ✅ Backend: /api/admin/logs (filter + phân trang) — còn React + export CSV | Backend xong |
-| **10**    | Mobile UX improvements                                            | Thấp       |
+| **10**    | ✅ Mobile UX: public.css media queries (chống iOS zoom, touch target, OTP numpad), admin hamburger + responsive layout | Xong |
 | **11a**   | ✅ Backend: token_store + request/verify/reset-with-token — còn UI "Quên MK?" | Backend xong |
 | **11b**   | ✅ Backend: /api/admin/send-reset-link — còn nút React             | Backend xong |
 | **11c**   | ✅ scheduler.py + APScheduler + notify_logs chống gửi trùng       | Xong |

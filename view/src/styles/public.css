@@ -527,3 +527,67 @@
   color: var(--muted);
   margin-top: 22px;
 }
+
+/* ── Mobile / touch ─────────────────────────────────────────────────────── */
+@media (max-width: 480px) {
+  .public-page {
+    padding: 12px;
+    align-items: flex-start;
+  }
+  .public-page .card {
+    padding: 24px 18px;
+    border-radius: 12px;
+  }
+  .public-page .hdr {
+    margin-bottom: 22px;
+  }
+  .public-page .hdr h1 {
+    font-size: 1.1rem;
+  }
+  .public-page .steps {
+    margin-bottom: 22px;
+  }
+  .public-page .step-label {
+    font-size: 0.66rem;
+  }
+  /* font-size >=16px để iOS Safari không tự zoom khi focus input */
+  .public-page input[type="text"],
+  .public-page input[type="password"] {
+    font-size: 16px;
+    padding: 12px 44px 12px 14px;
+  }
+  /* OTP: numpad + ô to, dễ bấm trên màn cảm ứng */
+  .public-page input[type="tel"] {
+    font-size: 1.6rem;
+    letter-spacing: 8px;
+    padding: 14px;
+  }
+  .public-page .btn {
+    padding: 14px;
+    font-size: 1rem;
+    min-height: 50px;
+  }
+  .public-page .toggle-pw {
+    padding: 8px;
+  }
+  .public-page .toggle-pw svg {
+    width: 22px;
+    height: 22px;
+  }
+  .public-page .resend-btn,
+  .public-page .forgot-link button {
+    padding: 6px 0;
+    font-size: 0.88rem;
+  }
+}
+
+/* Màn hình rất nhỏ */
+@media (max-width: 340px) {
+  .public-page .step-label {
+    display: none;
+  }
+  .public-page input[type="tel"] {
+    letter-spacing: 5px;
+    font-size: 1.4rem;
+  }
+}
