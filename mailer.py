@@ -61,8 +61,8 @@ def _send_html(to_email: str, subject: str, body_html: str) -> tuple[bool, str]:
 
 def send_otp(to_email: str, username: str, otp: str) -> tuple[bool, str]:
     if not SMTP_HOST:
-        logger.warning(
-            "[DEV MODE] OTP cho '%s' → %s (gửi đến: %s)", username, otp, to_email)
+        # Không in OTP/email ra log — tránh lưu dữ liệu nhạy cảm
+        logger.warning("[DEV MODE] Bỏ qua gửi OTP cho user=%s (SMTP chưa cấu hình)", username)
         return True, ""
 
     inner = f"""
@@ -83,7 +83,8 @@ def send_otp(to_email: str, username: str, otp: str) -> tuple[bool, str]:
 def send_reset_link(to_email: str, display_name: str, link: str,
                     by_admin: bool = False, ttl_minutes: int = 30) -> tuple[bool, str]:
     if not SMTP_HOST:
-        logger.warning("[DEV MODE] Reset-link cho '%s' → %s", display_name, link)
+        # Không in link/token ra log — tránh lưu dữ liệu nhạy cảm
+        logger.warning("[DEV MODE] Bỏ qua gửi link đổi MK cho user=%s (SMTP chưa cấu hình)", display_name)
         return True, ""
 
     intro = ("Bộ phận IT đã gửi cho bạn link đổi mật khẩu theo yêu cầu."
