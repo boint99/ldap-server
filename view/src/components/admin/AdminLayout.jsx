@@ -4,6 +4,7 @@ import {
   DashboardOutlined,
   TeamOutlined,
   FileTextOutlined,
+  AuditOutlined,
   SettingOutlined,
   LogoutOutlined,
   MenuOutlined,
@@ -20,6 +21,7 @@ const ITEMS = [
   { key: "/admin/dashboard", icon: <DashboardOutlined />, label: "Tổng quan" },
   { key: "/admin/users", icon: <TeamOutlined />, label: "Người dùng" },
   { key: "/admin/logs", icon: <FileTextOutlined />, label: "Lịch sử" },
+  { key: "/admin/audit", icon: <AuditOutlined />, label: "Nhật ký hệ thống" },
   { key: "/admin/settings", icon: <SettingOutlined />, label: "Cài đặt" },
 ];
 

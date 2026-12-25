@@ -48,6 +48,24 @@ def init_db() -> None:
         CREATE INDEX IF NOT EXISTS idx_reset_logs_username ON reset_logs(username);
         CREATE INDEX IF NOT EXISTS idx_reset_logs_created  ON reset_logs(created_at);
 
+        -- Nhật ký kiểm toán TỔNG HỢP: ghi mọi sự kiện để rà soát.
+        -- TUYỆT ĐỐI không ghi nội dung mật khẩu — chỉ ai/làm gì/khi nào/kết quả.
+        CREATE TABLE IF NOT EXISTS audit_logs (
+            id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            event       TEXT    NOT NULL,              -- mã sự kiện, vd: admin.login
+            actor       TEXT,                           -- ai thực hiện (username / '-' / 'system')
+            target      TEXT,                           -- đối tượng bị tác động (user / khóa cấu hình / path)
+            ip          TEXT,
+            status      TEXT    NOT NULL DEFAULT 'info',-- success | fail | info | warn
+            detail      TEXT,                           -- mô tả thêm (KHÔNG chứa mật khẩu)
+            created_at  TEXT    DEFAULT (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'))
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_audit_event   ON audit_logs(event);
+        CREATE INDEX IF NOT EXISTS idx_audit_actor   ON audit_logs(actor);
+        CREATE INDEX IF NOT EXISTS idx_audit_status  ON audit_logs(status);
+        CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at);
+
         CREATE TABLE IF NOT EXISTS settings (
             key     TEXT PRIMARY KEY,
             value   TEXT NOT NULL
@@ -76,13 +94,39 @@ def init_db() -> None:
         """)
 
 
+def log_event(event: str, *, actor: str = "-", status: str = "info",
+              ip: str | None = None, target: str | None = None,
+              detail: str | None = None) -> None:
+    """Ghi 1 sự kiện vào nhật ký kiểm toán tổng hợp (audit_logs).
+
+    TUYỆT ĐỐI không truyền nội dung mật khẩu vào đây. Hàm được bọc try/except để
+    việc ghi log KHÔNG BAO GIỜ làm hỏng luồng nghiệp vụ chính.
+    """
+    try:
+        with get_db() as con:
+            con.execute(
+                "INSERT INTO audit_logs (event, actor, target, ip, status, detail) "
+                "VALUES (?,?,?,?,?,?)",
+                (event, actor or "-", target, ip, status or "info", detail),
+            )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("log_event thất bại: %s", event)
+
+
 def log_reset(username: str, ip: str, status: str, reason: str | None = None) -> None:
-    """Ghi 1 dòng lịch sử reset. KHÔNG bao giờ ghi nội dung mật khẩu."""
+    """Ghi 1 dòng lịch sử reset. KHÔNG bao giờ ghi nội dung mật khẩu.
+
+    Đồng thời nhân bản sang audit_logs để nhật ký tổng hợp là bản ghi ĐẦY ĐỦ.
+    """
     with get_db() as con:
         con.execute(
             "INSERT INTO reset_logs (username, ip, status, reason) VALUES (?,?,?,?)",
             (username, ip, status, reason),
         )
+    # Mirror vào nhật ký tổng hợp (phân loại đổi MK vs reset theo tiền tố lý do)
+    event = "password.change" if (reason or "").startswith("đổi MK") else "password.reset"
+    log_event(event, actor=username, target=username, ip=ip, status=status, detail=reason)
 
 
 def get_setting(key: str) -> str:

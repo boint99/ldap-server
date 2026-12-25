@@ -76,7 +76,7 @@ def send_otp(to_email: str, username: str, otp: str) -> tuple[bool, str]:
     """
     ok, err = _send_html(to_email, f"Mã xác thực reset mật khẩu: {otp}", _wrap("Reset Mật Khẩu", inner))
     if ok:
-        logger.info("OTP email sent | user=%s | to=%s", username, to_email)
+        logger.info("OTP email sent | user=%s", username)   # KHÔNG ghi email ra log
     return ok, err
 
 
@@ -101,7 +101,7 @@ def send_reset_link(to_email: str, display_name: str, link: str,
     subject = "IT Helpdesk — Yêu cầu đổi mật khẩu" if by_admin else "Yêu cầu đổi mật khẩu"
     ok, err = _send_html(to_email, subject, _wrap("Đổi Mật Khẩu", inner))
     if ok:
-        logger.info("Reset-link sent | to=%s | by_admin=%s", to_email, by_admin)
+        logger.info("Reset-link sent | user=%s | by_admin=%s", display_name, by_admin)  # KHÔNG ghi email
     return ok, err
 
 
@@ -127,5 +127,5 @@ def send_expiry_reminder(to_email: str, display_name: str, expiry_date,
     subject = f"{prefix}Mật khẩu sắp hết hạn — còn {days_left} ngày"
     ok, err = _send_html(to_email, subject, _wrap("Mật Khẩu Sắp Hết Hạn", inner))
     if ok:
-        logger.info("Expiry reminder sent | to=%s | days_left=%s", to_email, days_left)
+        logger.info("Expiry reminder sent | user=%s | days_left=%s", display_name, days_left)  # KHÔNG ghi email
     return ok, err

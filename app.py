@@ -34,9 +34,23 @@ logger = logging.getLogger(__name__)
 
 # Khởi tạo SQLite ở cấp module để chạy cả khi `python app.py` lẫn khi waitress import `app:app`
 db.init_db()
+db.log_event("system.startup", actor="system", status="info",
+             detail="Khởi động backend")
+
+
+def _warm_user_cache() -> None:
+    """Nạp cache AD lúc khởi động + ghi nhật ký kết quả."""
+    count = ldap_service.refresh_cache()
+    if count < 0:
+        db.log_event("cache.refresh", actor="system", status="fail",
+                     detail="không kết nối được AD khi khởi động")
+    else:
+        db.log_event("cache.refresh", actor="system", status="success",
+                     detail=f"nạp cache lúc khởi động: {count} user")
+
 
 # Nạp cache user AD trong thread nền (non-fatal, không block startup/serving)
-threading.Thread(target=ldap_service.refresh_cache, name="warm-user-cache",
+threading.Thread(target=_warm_user_cache, name="warm-user-cache",
                  daemon=True).start()
 
 # Khởi động APScheduler gửi email nhắc hết hạn (non-fatal)
@@ -53,6 +67,8 @@ def require_internal_ip(f):
         if not AppConfig.ALLOWED_IPS:
             return f(*args, **kwargs)
         if request.remote_addr not in AppConfig.ALLOWED_IPS:
+            db.log_event("access.denied_ip", status="warn", ip=request.remote_addr,
+                         target=request.path, detail="IP ngoài danh sách cho phép")
             return jsonify({"success": False, "message": "Truy cập bị từ chối"}), 403
         return f(*args, **kwargs)
     return decorated
@@ -71,9 +87,14 @@ def require_admin(f):
     def decorated(*args, **kwargs):
         username = session.get("admin_user")
         if not username:
+            db.log_event("access.denied_auth", status="warn", ip=request.remote_addr,
+                         target=request.path, detail="chưa đăng nhập")
             return jsonify({"success": False, "message": "Chưa đăng nhập"}), 401
         if _is_account_disabled(username):
             session.clear()
+            db.log_event("access.denied_auth", actor=username, status="warn",
+                         ip=request.remote_addr, target=request.path,
+                         detail="tài khoản đã bị khóa")
             return jsonify({"success": False, "message": "Tài khoản đã bị khóa"}), 403
         return f(*args, **kwargs)
     return decorated
@@ -312,6 +333,20 @@ def _map_ldap_error(description: str, result: dict) -> str:
     return f"Lỗi LDAP: {description}" + (f" — {info}" if info else "")
 
 
+_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
+
+
+def _scrub(text) -> str | None:
+    """Che mọi địa chỉ email trong chuỗi trước khi ghi ra log/DB.
+
+    Dùng cho các thông báo lỗi (vd lỗi SMTP có thể chứa email người nhận) để bảo
+    đảm thông tin nhạy cảm KHÔNG được lưu ở bất kỳ đâu.
+    """
+    if not text:
+        return text
+    return _EMAIL_RE.sub("<email đã ẩn>", str(text))
+
+
 @app.route("/api/health", methods=["GET"])
 def health():
     return jsonify({"status": "ok", "timestamp": datetime.utcnow().isoformat()})
@@ -350,26 +385,36 @@ def send_otp():
         return jsonify({"success": False, "message": "Lỗi kết nối LDAP"}), 500
 
     if not user:
+        db.log_event("otp.request", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail="không tìm thấy user")
         return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
 
     email = user["mail"]
     if not email:
+        db.log_event("otp.request", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail="tài khoản chưa có email")
         return jsonify({"success": False,
                         "message": "Tài khoản chưa có thông tin trên hệ thống, vui lòng liên hệ quản trị viên"}), 400
 
     otp, err = otp_store.generate(username)
     if err:
+        db.log_event("otp.request", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail=f"giới hạn tần suất: {err}")
         return jsonify({"success": False, "message": err}), 429
 
     sent, mail_err = mailer.send_otp(email, username, otp)
     if not sent:
+        db.log_event("otp.request", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail=_scrub(f"gửi email lỗi: {mail_err}"))
         return jsonify({"success": False, "message": mail_err}), 500
 
     at_idx = email.find("@")
     visible = email[:2] if at_idx > 2 else email[:1]
     masked = visible + "*" * max(1, at_idx - 2) + email[at_idx:] if at_idx > 0 else "***"
 
-    logger.info("OTP sent | user=%s | email=%s", username, email)
+    logger.info("OTP sent | user=%s", username)   # KHÔNG ghi email ra log
+    db.log_event("otp.request", actor=username, target=username, status="success",
+                 ip=request.remote_addr, detail="đã gửi OTP qua email đã đăng ký")
     return jsonify({"success": True, "message": f"Mã OTP đã gửi đến {masked}",
                     "expires_in": otp_store.OTP_EXPIRY_SECONDS})
 
@@ -385,7 +430,11 @@ def verify_otp():
         return jsonify({"success": False, "message": "Thiếu username hoặc OTP"}), 400
     ok, msg = otp_store.check(username, otp_code)
     if not ok:
+        db.log_event("otp.verify", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail=msg)
         return jsonify({"success": False, "message": msg}), 400
+    db.log_event("otp.verify", actor=username, target=username, status="success",
+                 ip=request.remote_addr)
     return jsonify({"success": True, "message": "OTP hợp lệ"})
 
 
@@ -559,6 +608,8 @@ def request_reset_link():
 
     wait = token_store.cooldown(username)
     if wait > 0:
+        db.log_event("reset_link.request", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail=f"còn cooldown {wait}s")
         return jsonify({"success": False, "message": f"Vui lòng chờ {wait} giây trước khi gửi lại"}), 429
 
     try:
@@ -568,8 +619,12 @@ def request_reset_link():
         return jsonify({"success": False, "message": "Lỗi kết nối LDAP"}), 500
 
     if not user:
+        db.log_event("reset_link.request", actor=username, target=username, status="fail",
+                     ip=request.remote_addr, detail="không tìm thấy user")
         return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
     if not user["mail"]:
+        db.log_event("reset_link.request", actor=username, target=user["username"], status="fail",
+                     ip=request.remote_addr, detail="tài khoản chưa có email")
         return jsonify({"success": False,
                         "message": "Tài khoản chưa có email, vui lòng liên hệ quản trị viên"}), 400
 
@@ -577,11 +632,15 @@ def request_reset_link():
     sent, mail_err = mailer.send_reset_link(user["mail"], user["display_name"],
                                             _reset_link_url(raw), by_admin=False, ttl_minutes=30)
     if not sent:
+        db.log_event("reset_link.request", actor=username, target=user["username"], status="fail",
+                     ip=request.remote_addr, detail=_scrub(f"gửi email lỗi: {mail_err}"))
         return jsonify({"success": False, "message": mail_err}), 500
 
     at = user["mail"].find("@")
     masked = (user["mail"][:2] + "*" * max(1, at - 2) + user["mail"][at:]) if at > 0 else "***"
     logger.info("Reset-link requested | user=%s", user["username"])
+    db.log_event("reset_link.request", actor=user["username"], target=user["username"],
+                 status="success", ip=request.remote_addr, detail="đã gửi link qua email đã đăng ký")
     return jsonify({"success": True, "message": f"Đã gửi link đổi mật khẩu đến {masked}"})
 
 
@@ -608,8 +667,11 @@ def reset_with_token():
 
     username = token_store.consume(token)
     if not username:
+        db.log_event("reset_link.consume", status="fail", ip=request.remote_addr,
+                     detail="dùng link không hợp lệ hoặc đã hết hạn")
         return jsonify({"success": False, "message": "Link không hợp lệ hoặc đã hết hạn"}), 400
 
+    # _reset_for_username đã ghi password.reset (actor = chính user tác động)
     result, status = _reset_for_username(username, new_password, request.remote_addr)
     return jsonify(result), status
 
@@ -628,18 +690,24 @@ def admin_login():
 
     user = ldap_service.authenticate_admin(username, password)
     if not user:
+        db.log_event("admin.login", actor=username, status="fail", ip=request.remote_addr,
+                     detail="sai thông tin hoặc không có quyền admin")
         return jsonify({"success": False, "message": "Sai thông tin đăng nhập hoặc không có quyền"}), 401
 
     session.permanent = True
     session["admin_user"] = user["username"]
     logger.info("admin login OK | user=%s | ip=%s", user["username"], request.remote_addr)
+    db.log_event("admin.login", actor=user["username"], status="success", ip=request.remote_addr)
     return jsonify({"success": True, "user": {"username": user["username"],
                                               "display_name": user["display_name"]}})
 
 
 @app.route("/api/admin/logout", methods=["POST"])
 def admin_logout():
+    actor = session.get("admin_user")
     session.clear()
+    if actor:
+        db.log_event("admin.logout", actor=actor, status="success", ip=request.remote_addr)
     return jsonify({"success": True})
 
 
@@ -708,6 +776,49 @@ def admin_logs():
                     "logs": [dict(r) for r in rows]})
 
 
+@app.route("/api/admin/audit-logs", methods=["GET"])
+@require_admin
+def admin_audit_logs():
+    """Nhật ký kiểm toán tổng hợp — lọc theo event / actor / status / từ khóa / ngày."""
+    try:
+        page = max(1, int(request.args.get("page", 1)))
+        per_page = min(500, max(1, int(request.args.get("per_page", 50))))
+    except ValueError:
+        page, per_page = 1, 50
+
+    event = request.args.get("event", "").strip()
+    actor = request.args.get("actor", "").strip()
+    status = request.args.get("status", "").strip()
+    date = request.args.get("date", "").strip()        # YYYY-MM-DD
+    q = request.args.get("q", "").strip()              # tìm trong target/detail
+
+    where, params = [], []
+    if event:
+        where.append("event = ?"); params.append(event)
+    if actor:
+        where.append("actor LIKE ?"); params.append(f"%{actor}%")
+    if status:
+        where.append("status = ?"); params.append(status)
+    if date:
+        where.append("created_at LIKE ?"); params.append(f"{date}%")
+    if q:
+        where.append("(target LIKE ? OR detail LIKE ?)"); params += [f"%{q}%", f"%{q}%"]
+    sql_where = ("WHERE " + " AND ".join(where)) if where else ""
+    offset = (page - 1) * per_page
+
+    with db.get_db() as con:
+        total = con.execute(
+            f"SELECT COUNT(*) FROM audit_logs {sql_where}", params).fetchone()[0]
+        rows = con.execute(
+            f"SELECT * FROM audit_logs {sql_where} ORDER BY id DESC LIMIT ? OFFSET ?",
+            params + [per_page, offset]).fetchall()
+        events = [r[0] for r in con.execute(
+            "SELECT DISTINCT event FROM audit_logs ORDER BY event").fetchall()]
+
+    return jsonify({"success": True, "total": total, "page": page, "per_page": per_page,
+                    "events": events, "logs": [dict(r) for r in rows]})
+
+
 @app.route("/api/admin/dashboard", methods=["GET"])
 @require_admin
 def admin_dashboard():
@@ -751,9 +862,14 @@ def admin_dashboard():
 @app.route("/api/admin/refresh-cache", methods=["POST"])
 @require_admin
 def admin_refresh_cache():
+    actor = session.get("admin_user")
     count = ldap_service.refresh_cache()
     if count < 0:
+        db.log_event("cache.refresh", actor=actor, status="fail", ip=request.remote_addr,
+                     detail="không kết nối được AD để sync")
         return jsonify({"success": False, "message": "Không thể kết nối AD để sync"}), 502
+    db.log_event("cache.refresh", actor=actor, status="success", ip=request.remote_addr,
+                 detail=f"đồng bộ {count} user + chính sách AD")
     return jsonify({"success": True, "synced": count})
 
 
@@ -778,6 +894,10 @@ def admin_save_settings():
         if key in _EDITABLE_SETTINGS:
             db.set_setting(key, str(value))
             saved[key] = str(value)
+    if saved:
+        db.log_event("settings.update", actor=session.get("admin_user"), status="success",
+                     ip=request.remote_addr,
+                     detail=", ".join(f"{k}={v}" for k, v in saved.items()))
     return jsonify({"success": True, "saved": saved})
 
 
@@ -786,6 +906,8 @@ def admin_save_settings():
 def admin_notify_now():
     from scheduler import notify_expiring_job
     sent = notify_expiring_job()
+    db.log_event("notify.run", actor=session.get("admin_user"), status="success",
+                 ip=request.remote_addr, detail=f"gửi thủ công {sent} email nhắc hạn")
     return jsonify({"success": True, "sent": sent})
 
 
@@ -812,11 +934,17 @@ def admin_send_reset_link():
     sent, mail_err = mailer.send_reset_link(user["mail"], user["display_name"],
                                             _reset_link_url(raw), by_admin=True, ttl_minutes=60)
     if not sent:
+        db.log_event("reset_link.admin_send", actor=session.get("admin_user"),
+                     target=user["username"], status="fail", ip=request.remote_addr,
+                     detail=_scrub(f"admin {session.get('admin_user')} gửi link lỗi: {mail_err}"))
         return jsonify({"success": False, "message": mail_err}), 500
 
     at = user["mail"].find("@")
     masked = (user["mail"][:2] + "*" * max(1, at - 2) + user["mail"][at:]) if at > 0 else "***"
     logger.info("admin=%s sent reset-link to %s", session.get("admin_user"), user["username"])
+    db.log_event("reset_link.admin_send", actor=session.get("admin_user"),
+                 target=user["username"], status="success", ip=request.remote_addr,
+                 detail=f"admin {session.get('admin_user')} gửi link cho {user['username']} qua email đã đăng ký")
     return jsonify({"success": True, "message": f"Đã gửi link đến {masked}"})
 
 

@@ -41,6 +41,8 @@ def notify_expiring_job() -> int:
         ok, _ = mailer.send_expiry_reminder(u["mail"], u["display_name"], expiry, days_left, app_url)
         if ok:
             db.log_notify(u["username"], u["mail"], days_left)
+            db.log_event("email.notify_sent", actor="system", target=u["username"],
+                         status="success", detail=f"nhắc hết hạn: còn {days_left} ngày")
             sent += 1
 
     logger.info("notify_expiring_job: đã gửi %d email (ngày %s)", sent, today)
@@ -49,8 +51,13 @@ def notify_expiring_job() -> int:
 
 def _daily_job() -> None:
     """Sync cache trước rồi mới gửi nhắc (đảm bảo pwdLastSet mới nhất)."""
-    ldap_service.refresh_cache()
-    notify_expiring_job()
+    count = ldap_service.refresh_cache()
+    db.log_event("cache.refresh", actor="scheduler",
+                 status="fail" if count < 0 else "success",
+                 detail="job hàng ngày: " + ("lỗi kết nối AD" if count < 0 else f"{count} user"))
+    sent = notify_expiring_job()
+    db.log_event("notify.run", actor="scheduler", status="success",
+                 detail=f"job hàng ngày: gửi {sent} email nhắc hạn")
 
 
 def start_scheduler(app=None) -> BackgroundScheduler:
