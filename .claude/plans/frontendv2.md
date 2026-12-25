@@ -1,5 +1,7 @@
 # Frontend v2 — React Migration Plan
 
+> **Trạng thái (2026-12-25):** Toàn bộ backend + frontend React v2 đã dựng xong trong `view/` và build production xanh. Public page (3 bước + reset-link) port sát v1; admin panel (login, dashboard, users, logs, settings) bằng Ant Design. Còn lại: kiểm thử tích hợp thực tế + deploy IIS (SPA fallback cho BrowserRouter).
+
 ## Mục tiêu
 
 Xây dựng lại giao diện bằng React (Vite), giữ nguyên UI/UX hiện tại (logo, background, white card, blue accent `#1a56db`), bổ sung các tính năng nâng cao mà single HTML file không làm được tốt.
