@@ -77,6 +77,8 @@
 .public-page .hdr {
   display: flex;
   align-items: center;
+  justify-content: center;
+  text-align: center;
   gap: 12px;
   margin-bottom: 28px;
 }
@@ -526,6 +528,103 @@
   font-size: 0.75rem;
   color: var(--muted);
   margin-top: 22px;
+}
+
+/* ── Màn hình chọn chức năng ───────────────────────────────────────────── */
+.public-page .mode-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+.public-page .mode-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  text-align: left;
+  padding: 16px 18px;
+  border: 1.5px solid var(--border);
+  border-radius: 10px;
+  background: var(--input-bg);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.15s, box-shadow 0.15s, transform 0.1s;
+}
+.public-page .mode-card:hover {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(26, 86, 219, 0.14);
+}
+.public-page .mode-card:active {
+  transform: scale(0.99);
+}
+.public-page .mode-card .mc-ico {
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border-radius: 10px;
+  background: var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.public-page .mode-card .mc-ico svg {
+  width: 24px;
+  height: 24px;
+  stroke: #fff;
+  fill: none;
+}
+.public-page .mode-card .mc-title {
+  display: block;
+  font-weight: 700;
+  font-size: 0.98rem;
+}
+.public-page .mode-card .mc-desc {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-top: 3px;
+  line-height: 1.4;
+}
+.public-page .suggest-row {
+  text-align: right;
+  margin-top: 6px;
+}
+.public-page .suggest-link {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 0.8rem;
+  text-decoration: underline;
+  padding: 2px 0;
+}
+.public-page .suggest-link:disabled {
+  color: var(--muted);
+  cursor: not-allowed;
+  text-decoration: none;
+}
+.public-page .back-link {
+  text-align: center;
+  margin-top: 16px;
+}
+.public-page .back-link button {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--primary);
+  font-size: 0.85rem;
+  text-decoration: underline;
+  padding: 6px;
+}
+@media (max-width: 480px) {
+  .public-page .mode-card {
+    padding: 14px 14px;
+  }
+  .public-page .back-link button {
+    padding: 8px;
+    font-size: 0.9rem;
+  }
 }
 
 /* ── Mobile / touch ─────────────────────────────────────────────────────── */

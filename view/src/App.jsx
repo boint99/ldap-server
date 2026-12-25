@@ -11,7 +11,10 @@ import PrivateRoute from "./components/admin/PrivateRoute";
 export default function App() {
   return (
     <Routes>
-      <Route path="/" element={<ResetPage />} />
+      <Route path="/" element={<ResetPage view="home" />} />
+      <Route path="/doi-mat-khau" element={<ResetPage view="change" />} />
+      <Route path="/quen-mat-khau" element={<ResetPage view="forgot" />} />
+      <Route path="/dat-lai-mat-khau" element={<ResetPage view="token" />} />
       <Route path="/admin/login" element={<AdminLogin />} />
       <Route
         path="/admin"

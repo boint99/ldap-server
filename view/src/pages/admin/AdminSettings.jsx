@@ -1,6 +1,16 @@
 import { useEffect, useState } from "react";
 import {
-  Card, Form, Switch, Input, InputNumber, Button, Space, Skeleton, message, Divider, Typography,
+  Card,
+  Form,
+  Switch,
+  Input,
+  InputNumber,
+  Button,
+  Space,
+  Skeleton,
+  message,
+  Divider,
+  Typography,
 } from "antd";
 import { SendOutlined, SaveOutlined } from "@ant-design/icons";
 import { useDispatch } from "react-redux";
@@ -85,13 +95,18 @@ export default function AdminSettings() {
         </Form.Item>
         <Form.Item
           name="app_url"
-          label="URL trang đổi mật khẩu (trong email)"
+          label="URL"
           rules={[{ required: true, message: "Nhập URL" }]}
         >
           <Input placeholder="http://server" />
         </Form.Item>
         <Form.Item>
-          <Button type="primary" htmlType="submit" icon={<SaveOutlined />} loading={saving}>
+          <Button
+            type="primary"
+            htmlType="submit"
+            icon={<SaveOutlined />}
+            loading={saving}
+          >
             Lưu cài đặt
           </Button>
         </Form.Item>

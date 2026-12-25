@@ -18,8 +18,8 @@ const { useBreakpoint } = Grid;
 
 const ITEMS = [
   { key: "/admin/dashboard", icon: <DashboardOutlined />, label: "Tổng quan" },
-  { key: "/admin/users", icon: <TeamOutlined />, label: "Người dùng AD" },
-  { key: "/admin/logs", icon: <FileTextOutlined />, label: "Lịch sử reset" },
+  { key: "/admin/users", icon: <TeamOutlined />, label: "Người dùng" },
+  { key: "/admin/logs", icon: <FileTextOutlined />, label: "Lịch sử" },
   { key: "/admin/settings", icon: <SettingOutlined />, label: "Cài đặt" },
 ];
 
@@ -59,7 +59,7 @@ export default function AdminLayout() {
           }}
         >
           <img src="/images/logo.png" alt="logo" style={{ height: 28 }} />
-          {!collapsed && <span>AD Admin</span>}
+          {!collapsed && <span>Active Directory</span>}
         </div>
         <Menu
           theme="dark"
@@ -68,7 +68,7 @@ export default function AdminLayout() {
           items={ITEMS}
           onClick={({ key }) => {
             navigate(key);
-            if (screens.xs) setCollapsed(true);   // đóng menu sau khi chọn trên mobile
+            if (screens.xs) setCollapsed(true); // đóng menu sau khi chọn trên mobile
           }}
         />
       </Sider>
@@ -90,8 +90,19 @@ export default function AdminLayout() {
             onClick={() => setCollapsed((c) => !c)}
             aria-label="Menu"
           />
-          <div style={{ display: "flex", alignItems: "center", gap: 12, minWidth: 0 }}>
-            <Typography.Text strong ellipsis style={{ maxWidth: screens.xs ? 110 : 240 }}>
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              gap: 12,
+              minWidth: 0,
+            }}
+          >
+            <Typography.Text
+              strong
+              ellipsis
+              style={{ maxWidth: screens.xs ? 110 : 240 }}
+            >
               {user?.display_name || user?.username}
             </Typography.Text>
             <Button icon={<LogoutOutlined />} onClick={logout}>

@@ -56,3 +56,35 @@ export function strength(pw) {
 
 export const STRENGTH_LABEL = SM;
 export const STRENGTH_CLASS = SC;
+
+// Sinh mật khẩu ngẫu nhiên LUÔN hợp lệ với bộ luật trên (chạy ở trình duyệt,
+// không gửi đi đâu). Bỏ ký tự dễ nhầm (0 O 1 l I) cho dễ đọc/gõ.
+export function generatePassword(username = "", length = 12) {
+  const U = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  const L = "abcdefghijkmnpqrstuvwxyz";
+  const D = "23456789";
+  const S = "@#$%^&*!?_+=";
+  const all = U + L + D + S;
+  const rnd = (n) => {
+    if (window.crypto?.getRandomValues) {
+      const a = new Uint32Array(1);
+      window.crypto.getRandomValues(a);
+      return a[0] % n;
+    }
+    return Math.floor(Math.random() * n);
+  };
+  const pick = (s) => s[rnd(s.length)];
+  const len = Math.max(10, length);
+  for (let tries = 0; tries < 60; tries++) {
+    // đảm bảo đủ 4 nhóm ký tự
+    const chars = [pick(U), pick(U), pick(L), pick(L), pick(L), pick(D), pick(D), pick(S), pick(S)];
+    while (chars.length < len) chars.push(pick(all));
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = rnd(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    const pw = chars.join("");
+    if (!validatePw(pw, username)) return pw; // null = hợp lệ
+  }
+  return "Act@" + Math.random().toString(36).slice(2, 8) + "9Zx"; // dự phòng (hiếm)
+}
