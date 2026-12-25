@@ -52,15 +52,30 @@ def fetch_all_users(conn: Connection) -> list[dict]:
         sam = _scalar(attrs.get("sAMAccountName"))
         if not sam:
             continue
+        # pwdLastSet/userAccountControl: đọc RAW để tránh ldap3 tự format pwdLastSet
+        # thành datetime (khiến _to_int trả 0 → cache sai, pre-check tuổi tối thiểu hỏng)
+        raw = e.get("raw_attributes") or {}
         users.append({
             "username":     sam,
             "dn":           e.get("dn", ""),
             "display_name": _scalar(attrs.get("displayName")) or sam,
             "mail":         _scalar(attrs.get("mail")) or "",
-            "uac":          _to_int(attrs.get("userAccountControl")),
-            "pwd_last_set": _to_int(attrs.get("pwdLastSet")),
+            "uac":          _raw_scalar_int(raw.get("userAccountControl")),
+            "pwd_last_set": _raw_scalar_int(raw.get("pwdLastSet")),
         })
     return users
+
+
+def _raw_scalar_int(val) -> int:
+    """Lấy giá trị nguyên thủy (bytes/list) → int. Dùng cho attr thời gian/cờ."""
+    if isinstance(val, list):
+        val = val[0] if val else None
+    if val is None:
+        return 0
+    try:
+        return int(val.decode() if isinstance(val, (bytes, bytearray)) else val)
+    except (ValueError, TypeError, AttributeError):
+        return 0
 
 
 def _scalar(val):
@@ -88,10 +103,52 @@ def get_max_password_age(conn: Connection) -> int:
                 attributes=["maxPwdAge"], search_scope="BASE")
     if not conn.entries:
         return 0
-    raw = _to_int(conn.entries[0].maxPwdAge.value if conn.entries[0].maxPwdAge else 0)
-    if raw == 0:
+    return _filetime_to_days(_raw_int(conn.entries[0], "maxPwdAge"))
+
+
+# Sentinel "never" của AD cho maxPwdAge/minPwdAge (0x8000000000000000)
+_FILETIME_NEVER = -0x8000000000000000
+# bit DOMAIN_PASSWORD_COMPLEX trong pwdProperties
+_PWD_COMPLEX = 0x1
+
+
+def _raw_int(entry, name: str) -> int:
+    """Đọc giá trị NGUYÊN THỦY (raw) của attribute — tránh ldap3 tự format thành
+       datetime/timedelta làm sai số."""
+    try:
+        raw = entry[name].raw_values[0]
+        return int(raw.decode() if isinstance(raw, bytes) else raw)
+    except Exception:
+        return 0
+
+
+def _filetime_to_days(raw: int) -> int:
+    """FILETIME âm (100ns) → số ngày. 0 hoặc 'never' → 0 (không giới hạn)."""
+    if not raw or raw == _FILETIME_NEVER:
         return 0
     return abs(raw) // 10_000_000 // 86400
+
+
+def get_domain_policy(conn: Connection) -> dict:
+    """Query Default Domain Policy (chính sách mật khẩu cấp domain) từ AD."""
+    conn.search(
+        LDAPConfig.BASE_DN, "(objectClass=domainDNS)",
+        attributes=["minPwdLength", "pwdHistoryLength", "pwdProperties",
+                    "minPwdAge", "maxPwdAge", "lockoutThreshold"],
+        search_scope="BASE",
+    )
+    if not conn.entries:
+        return {}
+    e = conn.entries[0]
+    props = _raw_int(e, "pwdProperties")
+    return {
+        "min_length":        _raw_int(e, "minPwdLength"),
+        "history":           _raw_int(e, "pwdHistoryLength"),
+        "complexity":        bool(props & _PWD_COMPLEX),
+        "min_age_days":      _filetime_to_days(_raw_int(e, "minPwdAge")),
+        "max_age_days":      _filetime_to_days(_raw_int(e, "maxPwdAge")),
+        "lockout_threshold": _raw_int(e, "lockoutThreshold"),
+    }
 
 
 def calc_expiry(pwd_last_set: int, max_age_days: int, uac: int = 0):
@@ -173,12 +230,18 @@ def refresh_cache() -> int:
     try:
         conn = _get_connection()
         users = fetch_all_users(conn)
-        max_age = get_max_password_age(conn)
+        policy = get_domain_policy(conn)
         conn.unbind()
         count = db.bulk_sync_users(users)
-        db.set_setting("max_pwd_age_days", str(max_age))
-        logger.info("Cache user AD: đã sync %d user, maxPwdAge=%d ngày", count, max_age)
+        db.save_domain_policy(policy)
+        logger.info(
+            "Cache AD: %d user | policy: min_len=%s history=%s complexity=%s "
+            "min_age=%sd max_age=%sd",
+            count, policy.get("min_length"), policy.get("history"),
+            policy.get("complexity"), policy.get("min_age_days"),
+            policy.get("max_age_days"),
+        )
         return count
     except Exception as exc:
-        logger.warning("Không thể sync cache user AD: %s", exc)
+        logger.warning("Không thể sync cache AD: %s", exc)
         return -1

@@ -6,7 +6,7 @@ from functools import wraps
 
 from flask import Flask, jsonify, request, session
 from flask_cors import CORS
-from ldap3 import ALL, MODIFY_REPLACE, Connection, Server, Tls
+from ldap3 import ALL, MODIFY_ADD, MODIFY_DELETE, MODIFY_REPLACE, Connection, Server, Tls
 
 import threading
 
@@ -146,9 +146,12 @@ def _has_sequence(s: str, min_len: int = 4) -> bool:
 
 
 def _validate_password(password: str, username: str,
-                       email: str = "", display_name: str = "") -> str | None:
-    if len(password) < 8:
-        return "Mật khẩu phải có ít nhất 8 ký tự"
+                       email: str = "", display_name: str = "",
+                       min_length: int = 8) -> str | None:
+    # Policy app (admin đặt) là SÀN tối thiểu 8; nếu AD yêu cầu dài hơn thì theo AD
+    min_len = max(8, min_length or 0)
+    if len(password) < min_len:
+        return f"Mật khẩu phải có ít nhất {min_len} ký tự"
 
     pw_lower = password.lower()
 
@@ -185,6 +188,78 @@ def _reset_ad_password(conn: Connection, user_dn: str, new_password: str) -> boo
     return conn.modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [unicode_pass])]})
 
 
+def _encode_pw(pw: str) -> bytes:
+    return f'"{pw}"'.encode("utf-16-le")
+
+
+# Mã lỗi sub-code của AD khi bind thất bại (nằm trong "...data XXX...")
+_BIND_ERROR_MESSAGES = {
+    "525": "Tài khoản không tồn tại",
+    "52e": "Mật khẩu hiện tại không đúng",
+    "530": "Không được phép đăng nhập vào thời điểm này",
+    "531": "Không được phép đăng nhập từ máy trạm này",
+    "532": "Mật khẩu đã hết hạn — vui lòng dùng chức năng \"Quên mật khẩu\"",
+    "533": "Tài khoản đã bị vô hiệu hóa",
+    "701": "Tài khoản đã hết hạn sử dụng",
+    "773": "Tài khoản bắt buộc đổi mật khẩu — vui lòng dùng chức năng \"Quên mật khẩu\"",
+    "775": "Tài khoản đang bị khóa (đăng nhập sai quá nhiều lần)",
+}
+
+
+def _bind_error_message(result_message: str) -> str:
+    """Trích sub-code (vd 'data 52e') từ thông báo lỗi bind của AD → câu tiếng Việt."""
+    m = re.search(r"data\s+([0-9a-fA-F]+)", result_message or "")
+    code = m.group(1).lower() if m else ""
+    return _BIND_ERROR_MESSAGES.get(code, "Mật khẩu hiện tại không đúng")
+
+
+# Thông báo chung khi bị CHÍNH SÁCH AD từ chối (không lộ chi tiết kỹ thuật cho user)
+_POLICY_DENY_MSG = ("Chính sách bảo mật của hệ thống không cho phép đổi mật khẩu lúc này. "
+                    "Vui lòng liên hệ quản trị viên.")
+
+
+def _map_change_error(result: dict) -> str:
+    desc = result.get("description", "") or ""
+    msg = result.get("message", "") or ""
+    # Lỗi do CHÍNH SÁCH AD (lịch sử / độ phức tạp / tuổi tối thiểu) → báo gọn
+    if "0000052D" in msg or desc in ("constraintViolation", "insufficientAccessRights"):
+        return _POLICY_DENY_MSG
+    return _map_ldap_error(desc, result)
+
+
+# FILETIME: số 100ns giữa 1601-01-01 và Unix epoch
+_EPOCH_DIFF = 116444736000000000
+
+
+def _effective_min_length() -> int:
+    """Độ dài tối thiểu hiệu lực = max(policy app = 8, minPwdLength của AD đã cache)."""
+    try:
+        return max(8, int(db.get_setting("pol_min_length") or 0))
+    except (ValueError, TypeError):
+        return 8
+
+
+def _min_age_remaining_days(pwd_last_set: int) -> int:
+    """Số ngày còn phải chờ theo 'minimum password age' của AD (0 = đổi được ngay).
+
+    Dùng pwdLastSet đã cache — KHÔNG cần và KHÔNG lưu mật khẩu."""
+    try:
+        min_age = int(db.get_setting("pol_min_age_days") or 0)
+    except (ValueError, TypeError):
+        min_age = 0
+    if not min_age or not pwd_last_set:
+        return 0
+    try:
+        changed = datetime.utcfromtimestamp((pwd_last_set - _EPOCH_DIFF) / 10_000_000)
+    except (OSError, OverflowError, ValueError):
+        return 0
+    allowed = changed + timedelta(days=min_age)
+    now = datetime.utcnow()
+    if allowed <= now:
+        return 0
+    return (allowed - now).days + 1
+
+
 def _reset_for_username(username: str, new_password: str, ip: str) -> tuple[dict, int]:
     """Tìm user (live) → validate → reset AD → ghi log. Trả về (json, http_status)."""
     try:
@@ -195,7 +270,8 @@ def _reset_for_username(username: str, new_password: str, ip: str) -> tuple[dict
             return {"success": False, "message": f"Không tìm thấy user: {username}"}, 404
         db.upsert_user(user)
 
-        pw_error = _validate_password(new_password, username, user["mail"], user["display_name"])
+        pw_error = _validate_password(new_password, username, user["mail"],
+                                     user["display_name"], _effective_min_length())
         if pw_error:
             conn.unbind()
             db.log_reset(username, ip, "fail", reason=pw_error)
@@ -338,7 +414,8 @@ def reset_password():
         db.upsert_user(user)   # refresh cache với dữ liệu mới nhất
 
         pw_error = _validate_password(
-            new_password, username, user["mail"], user["display_name"])
+            new_password, username, user["mail"], user["display_name"],
+            _effective_min_length())
         if pw_error:
             conn.unbind()
             db.log_reset(username, request.remote_addr, "fail", reason=pw_error)
@@ -376,11 +453,99 @@ def otp_status():
 
 
 # --------------------------------------------------------------------------- #
+#  Tự đổi mật khẩu (biết mật khẩu cũ) — self-service change password
+# --------------------------------------------------------------------------- #
+@app.route("/api/change-password", methods=["POST"])
+@require_internal_ip
+def change_password():
+    """Người dùng tự đổi MK bằng MK hiện tại — không cần ngồi tại máy, không cần OTP.
+
+    Bind LDAP bằng chính MK cũ (xác thực), rồi MODIFY_DELETE old + MODIFY_ADD new
+    trên unicodePwd. Đây là thao tác 'change' (tôn trọng lịch sử + độ phức tạp của
+    AD), khác với 'reset' của admin.
+    """
+    data = request.get_json(silent=True) or {}
+    username = data.get("username", "").strip()
+    old_password = data.get("old_password", "")
+    new_password = data.get("new_password", "")
+    ip = request.remote_addr
+
+    if not username or not old_password or not new_password:
+        return jsonify({"success": False, "message": "Thiếu tên đăng nhập hoặc mật khẩu"}), 400
+    if old_password == new_password:
+        return jsonify({"success": False, "message": "Mật khẩu mới phải khác mật khẩu hiện tại"}), 400
+
+    # Query LIVE để có DN + pwdLastSet MỚI NHẤT (pwdLastSet đọc raw, chính xác) →
+    # pre-check tuổi tối thiểu không bị sai do cache trễ.
+    try:
+        conn0 = _get_connection()
+        user = _find_user(conn0, username)
+        conn0.unbind()
+    except Exception as exc:
+        logger.error("change-password lookup error: %s", exc)
+        return jsonify({"success": False, "message": "Lỗi kết nối LDAP"}), 500
+
+    if not user:
+        return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
+    db.upsert_user(user)   # làm tươi cache với dữ liệu mới nhất
+
+    pw_error = _validate_password(new_password, username, user.get("mail", ""),
+                                 user.get("display_name", ""), _effective_min_length())
+    if pw_error:
+        db.log_reset(username, ip, "fail", reason=f"đổi MK: {pw_error}")
+        return jsonify({"success": False, "message": pw_error}), 400
+
+    # Pre-check 'minimum password age' của AD (dùng pwdLastSet live, KHÔNG cần password)
+    wait_days = _min_age_remaining_days(user.get("pwd_last_set", 0))
+    if wait_days > 0:
+        logger.info("change-password DENIED (min-age) | user=%s | còn %d ngày", username, wait_days)
+        db.log_reset(username, ip, "fail", reason=f"đổi MK: policy min-age (còn {wait_days} ngày)")
+        return jsonify({"success": False, "message": _POLICY_DENY_MSG}), 400
+
+    safe = re.sub(r"[\\*()\x00/]", "", username)
+    upn = username if "@" in username else f"{safe}@{LDAPConfig.DOMAIN}"
+    try:
+        tls = Tls(validate=LDAPConfig.ssl_context())
+        server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
+                        use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=ALL)
+        user_conn = Connection(server, upn, old_password)
+        if not user_conn.bind():                       # MK cũ sai / account có vấn đề
+            message = _bind_error_message(user_conn.result.get("message", ""))
+            logger.info("change-password bind FAIL | user=%s | %s",
+                        username, user_conn.result.get("description"))
+            db.log_reset(username, ip, "fail", reason=f"đổi MK: {message}")
+            return jsonify({"success": False, "message": message}), 400
+
+        ok = user_conn.modify(user["dn"], {"unicodePwd": [
+            (MODIFY_DELETE, [_encode_pw(old_password)]),
+            (MODIFY_ADD,    [_encode_pw(new_password)]),
+        ]})
+        result = dict(user_conn.result)
+        user_conn.unbind()
+
+        if ok:
+            logger.info("Self change-password SUCCESS | user=%s | ip=%s", username, ip)
+            db.log_reset(username, ip, "success", reason="Tự đổi mật khẩu")
+            return jsonify({"success": True, "message": "Đổi mật khẩu thành công"})
+
+        message = _map_change_error(result)
+        logger.warning("Self change-password FAILED | user=%s | ldap=%s", username, result)
+        db.log_reset(username, ip, "fail",
+                     reason=f"đổi MK: policy AD ({result.get('description') or 'constraintViolation'})")
+        return jsonify({"success": False, "message": message}), 400
+
+    except Exception as exc:
+        logger.error("change-password error: %s", exc)
+        db.log_reset(username, ip, "fail", reason="đổi MK: Lỗi kết nối AD")
+        return jsonify({"success": False, "message": "Lỗi kết nối đến máy chủ AD"}), 500
+
+
+# --------------------------------------------------------------------------- #
 #  Đổi mật khẩu qua link (token) — 11a
 # --------------------------------------------------------------------------- #
 def _reset_link_url(raw_token: str) -> str:
     base = (db.get_setting("app_url") or AppConfig.APP_URL).rstrip("/")
-    return f"{base}/?token={raw_token}"
+    return f"{base}/dat-lai-mat-khau?token={raw_token}"
 
 
 @app.route("/api/request-reset-link", methods=["POST"])
@@ -600,7 +765,8 @@ _EDITABLE_SETTINGS = {"notify_enabled", "notify_days", "notify_hour", "app_url"}
 @require_admin
 def admin_get_settings():
     return jsonify({"success": True,
-                    "settings": {k: db.get_setting(k) for k in _EDITABLE_SETTINGS}})
+                    "settings": {k: db.get_setting(k) for k in _EDITABLE_SETTINGS},
+                    "ad_policy": db.get_domain_policy()})
 
 
 @app.route("/api/admin/settings", methods=["POST"])

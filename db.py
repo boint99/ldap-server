@@ -6,6 +6,7 @@ Lưu:
   - settings   : cấu hình thông báo email (key/value)
   - notify_logs: log email nhắc hết hạn đã gửi (chống gửi trùng)
 """
+import datetime
 import os
 import pathlib
 import sqlite3
@@ -96,6 +97,44 @@ def set_setting(key: str, value: str) -> None:
             "INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)",
             (key, value),
         )
+
+
+# --------------------------------------------------------------------------- #
+#  Chính sách mật khẩu domain (cache lại giá trị AD đang áp dụng)
+#  CHỈ lưu các con số chính sách — KHÔNG BAO GIỜ lưu mật khẩu.
+# --------------------------------------------------------------------------- #
+def save_domain_policy(policy: dict) -> None:
+    """Lưu chính sách lấy từ AD vào bảng settings để query lần sau."""
+    if not policy:
+        return
+    set_setting("pol_min_length",        str(policy.get("min_length", 0)))
+    set_setting("pol_history",           str(policy.get("history", 0)))
+    set_setting("pol_complexity",        "true" if policy.get("complexity") else "false")
+    set_setting("pol_min_age_days",      str(policy.get("min_age_days", 0)))
+    set_setting("max_pwd_age_days",      str(policy.get("max_age_days", 0)))
+    set_setting("pol_lockout_threshold", str(policy.get("lockout_threshold", 0)))
+    set_setting("pol_synced_at",
+                datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+
+
+def _setting_int(key: str) -> int:
+    try:
+        return int(get_setting(key) or 0)
+    except (ValueError, TypeError):
+        return 0
+
+
+def get_domain_policy() -> dict:
+    """Đọc chính sách đã cache (không query AD). Giá trị AD đang áp dụng."""
+    return {
+        "min_length":        _setting_int("pol_min_length"),
+        "history":           _setting_int("pol_history"),
+        "complexity":        (get_setting("pol_complexity") or "false") == "true",
+        "min_age_days":      _setting_int("pol_min_age_days"),
+        "max_age_days":      _setting_int("max_pwd_age_days"),
+        "lockout_threshold": _setting_int("pol_lockout_threshold"),
+        "synced_at":         get_setting("pol_synced_at") or "",
+    }
 
 
 # --------------------------------------------------------------------------- #
