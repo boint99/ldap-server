@@ -40,8 +40,9 @@ export default function AdminUsers() {
     setRefreshing(false);
   };
 
-  const sendLink = async (username) => {
-    const { ok, data } = await api.post("/api/admin/send-reset-link", { username });
+  const sendLink = async (uuid) => {
+    // Gửi uuid bí danh (không gửi username); server tự resolve → query AD
+    const { ok, data } = await api.post("/api/admin/send-reset-link", { uuid });
     if (ok && data.success) message.success(data.message);
     else message.error(data.message || "Gửi thất bại");
   };
@@ -88,7 +89,7 @@ export default function AdminUsers() {
         <Popconfirm
           title="Gửi link đổi mật khẩu?"
           description={r.mail ? `Gửi đến ${r.mail}` : "Tài khoản chưa có email"}
-          onConfirm={() => sendLink(r.username)}
+          onConfirm={() => sendLink(r.uuid)}
           okText="Gửi"
           cancelText="Hủy"
           disabled={!r.mail}
@@ -135,7 +136,7 @@ export default function AdminUsers() {
         />
       </Space>
       <Table
-        rowKey="username"
+        rowKey="uuid"
         loading={loading}
         columns={columns}
         dataSource={filtered}

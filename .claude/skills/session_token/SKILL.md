@@ -168,6 +168,16 @@ def consume(raw) -> str | None:                          # (4) kiểm tra VÀ x�
 | Token đoán được | Dùng `random`/thời gian/đếm tăng | `secrets.token_urlsafe` |
 | Cookie bị JS đọc / gửi cross-site | Thiếu HttpOnly/SameSite/Secure | Đặt đủ cờ; bật Secure khi HTTPS |
 
+## Bí danh UUID v7 (không lộ Id nội bộ ra FE)
+
+Ngoài token/OTP/phiên, dự án còn che **định danh record** bằng UUID v7 — xem chi
+tiết trong skill [[security-rules]] (mục "Không lộ định danh nội bộ"). Tóm tắt:
+
+- `db.uuid7()` sinh UUID v7 (RFC 9562) — có timestamp, tối ưu index, khó dò tuần tự.
+- `user_handles` (uuid↔username, ổn định) + cột `uuid` trong `reset_logs`/`audit_logs`.
+- FE chỉ cầm `uuid`; thao tác gửi `uuid`, server resolve → Id thật → query.
+- Dùng `uuid7()` này cho MỌI bí danh mới thay vì tạo cơ chế riêng.
+
 ## Dự kiến (chưa làm)
 
 - **MFA cho đăng nhập admin** (xác thực nhiều yếu tố, vd OTP email bước 2 sau khi

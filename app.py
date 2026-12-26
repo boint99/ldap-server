@@ -774,6 +774,7 @@ def _user_with_expiry(user: dict, max_age_days: int) -> dict:
         user["pwd_last_set"], max_age_days, user["uac"])
     days_left = (expiry - datetime.utcnow().date()).days if expiry else None
     return {
+        "uuid":          db.handle_for_username(user["username"]),  # bí danh FE dùng cho thao tác
         "username":      user["username"],
         "display_name":  user["display_name"],
         "mail":          user["mail"],
@@ -816,7 +817,8 @@ def admin_logs():
         total = con.execute(
             f"SELECT COUNT(*) FROM reset_logs {sql_where}", params).fetchone()[0]
         rows = con.execute(
-            f"SELECT * FROM reset_logs {sql_where} ORDER BY created_at DESC LIMIT ? OFFSET ?",
+            f"SELECT uuid, username, ip, status, reason, created_at FROM reset_logs "
+            f"{sql_where} ORDER BY id DESC LIMIT ? OFFSET ?",
             params + [per_page, offset]).fetchall()
 
     return jsonify({"success": True, "total": total, "page": page, "per_page": per_page,
@@ -857,7 +859,8 @@ def admin_audit_logs():
         total = con.execute(
             f"SELECT COUNT(*) FROM audit_logs {sql_where}", params).fetchone()[0]
         rows = con.execute(
-            f"SELECT * FROM audit_logs {sql_where} ORDER BY id DESC LIMIT ? OFFSET ?",
+            f"SELECT uuid, event, actor, target, ip, status, detail, created_at FROM audit_logs "
+            f"{sql_where} ORDER BY id DESC LIMIT ? OFFSET ?",
             params + [per_page, offset]).fetchall()
         events = [r[0] for r in con.execute(
             "SELECT DISTINCT event FROM audit_logs ORDER BY event").fetchall()]
@@ -962,9 +965,15 @@ def admin_notify_now():
 @require_admin
 def admin_send_reset_link():
     data = request.get_json(silent=True) or {}
-    username = data.get("username", "").strip()
+    # Chỉ nhận uuid bí danh (server tự resolve → username). KHÔNG nhận username
+    # tùy ý từ client → chống giả mạo mục tiêu (IDOR).
+    handle = (data.get("uuid") or "").strip()
+    username = db.username_for_handle(handle)
     if not username:
-        return jsonify({"success": False, "message": "Thiếu username"}), 400
+        db.log_event("reset_link.admin_send", actor=session.get("admin_user"),
+                     status="fail", ip=request.remote_addr,
+                     detail="uuid bí danh không hợp lệ")
+        return jsonify({"success": False, "message": "Định danh không hợp lệ"}), 400
 
     try:
         user = _lookup_user(username)

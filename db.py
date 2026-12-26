@@ -11,6 +11,7 @@ import os
 import pathlib
 import sqlite3
 import time
+import uuid
 
 # Đường dẫn tuyệt đối → tránh lỗi khi NSSM chạy service từ thư mục khác
 _BASE = pathlib.Path(os.getenv("BASE_DIR", pathlib.Path(__file__).parent))
@@ -39,6 +40,7 @@ def init_db() -> None:
         con.executescript("""
         CREATE TABLE IF NOT EXISTS reset_logs (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            uuid        TEXT,               -- bí danh v7 trả cho FE (không lộ id số)
             username    TEXT    NOT NULL,
             ip          TEXT,
             status      TEXT    NOT NULL,   -- 'success' | 'fail'
@@ -53,6 +55,7 @@ def init_db() -> None:
         -- TUYỆT ĐỐI không ghi nội dung mật khẩu — chỉ ai/làm gì/khi nào/kết quả.
         CREATE TABLE IF NOT EXISTS audit_logs (
             id          INTEGER PRIMARY KEY AUTOINCREMENT,
+            uuid        TEXT,                           -- bí danh v7 trả cho FE (không lộ id số)
             event       TEXT    NOT NULL,              -- mã sự kiện, vd: admin.login
             actor       TEXT,                           -- ai thực hiện (username / '-' / 'system')
             target      TEXT,                           -- đối tượng bị tác động (user / khóa cấu hình / path)
@@ -101,7 +104,33 @@ def init_db() -> None:
             created_at  REAL NOT NULL,   -- epoch giây
             last_seen   REAL NOT NULL    -- epoch giây (cập nhật mỗi request)
         );
+
+        -- Bí danh công khai: FE chỉ thấy uuid (v7), không thấy username/Id thật.
+        -- Server resolve uuid -> username rồi mới query AD (chống lộ Id/IDOR).
+        -- uuid v7 có timestamp -> sắp theo thời gian -> tối ưu index khi ghi.
+        CREATE TABLE IF NOT EXISTS user_handles (
+            uuid        TEXT PRIMARY KEY,
+            username    TEXT NOT NULL COLLATE NOCASE UNIQUE,
+            created_at  REAL NOT NULL
+        );
         """)
+        _migrate_uuid_columns(con)
+
+
+def _migrate_uuid_columns(con: sqlite3.Connection) -> None:
+    """Đảm bảo reset_logs/audit_logs có cột uuid + backfill cho dữ liệu cũ.
+
+    Chạy idempotent: DB mới đã có cột (bỏ qua ALTER); DB cũ được thêm cột rồi
+    điền uuid v7 cho các dòng còn thiếu. FE chỉ dùng uuid, không thấy id số.
+    """
+    for tbl in ("reset_logs", "audit_logs"):
+        cols = [r[1] for r in con.execute(f"PRAGMA table_info({tbl})").fetchall()]
+        if "uuid" not in cols:
+            con.execute(f"ALTER TABLE {tbl} ADD COLUMN uuid TEXT")
+        missing = con.execute(f"SELECT id FROM {tbl} WHERE uuid IS NULL").fetchall()
+        for row in missing:
+            con.execute(f"UPDATE {tbl} SET uuid=? WHERE id=?", (uuid7(), row[0]))
+        con.execute(f"CREATE UNIQUE INDEX IF NOT EXISTS idx_{tbl}_uuid ON {tbl}(uuid)")
 
 
 def log_event(event: str, *, actor: str = "-", status: str = "info",
@@ -115,9 +144,9 @@ def log_event(event: str, *, actor: str = "-", status: str = "info",
     try:
         with get_db() as con:
             con.execute(
-                "INSERT INTO audit_logs (event, actor, target, ip, status, detail) "
-                "VALUES (?,?,?,?,?,?)",
-                (event, actor or "-", target, ip, status or "info", detail),
+                "INSERT INTO audit_logs (uuid, event, actor, target, ip, status, detail) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (uuid7(), event, actor or "-", target, ip, status or "info", detail),
             )
     except Exception:
         import logging
@@ -131,8 +160,8 @@ def log_reset(username: str, ip: str, status: str, reason: str | None = None) ->
     """
     with get_db() as con:
         con.execute(
-            "INSERT INTO reset_logs (username, ip, status, reason) VALUES (?,?,?,?)",
-            (username, ip, status, reason),
+            "INSERT INTO reset_logs (uuid, username, ip, status, reason) VALUES (?,?,?,?,?)",
+            (uuid7(), username, ip, status, reason),
         )
     # Mirror vào nhật ký tổng hợp (phân loại đổi MK vs reset theo tiền tố lý do)
     event = "password.change" if (reason or "").startswith("đổi MK") else "password.reset"
@@ -171,6 +200,56 @@ def touch_admin_session(username: str, session_id: str) -> bool:
 def delete_admin_session(username: str) -> None:
     with get_db() as con:
         con.execute("DELETE FROM admin_sessions WHERE username=?", (username,))
+
+
+# --------------------------------------------------------------------------- #
+#  Bí danh UUID v7 cho user — FE không thấy username/Id thật
+# --------------------------------------------------------------------------- #
+def uuid7() -> str:
+    """Sinh UUID phiên bản 7 (RFC 9562): 48-bit timestamp ms + version/variant +
+    phần ngẫu nhiên. Có thứ tự theo thời gian nên tối ưu index; vẫn khó dò tuần tự.
+
+    Tự hiện thực vì Python 3.10 chưa có uuid.uuid7().
+    """
+    ms = int(time.time() * 1000) & ((1 << 48) - 1)
+    b = bytearray(ms.to_bytes(6, "big") + os.urandom(10))
+    b[6] = (b[6] & 0x0F) | 0x70          # version = 7
+    b[8] = (b[8] & 0x3F) | 0x80          # variant = 10
+    return str(uuid.UUID(bytes=bytes(b)))
+
+
+def handle_for_username(username: str) -> str:
+    """Trả về uuid bí danh ỔN ĐỊNH cho username (tạo mới nếu chưa có).
+
+    Một username ↔ một uuid (UNIQUE) → không phình bảng, FE giữ được handle qua
+    các lần tải lại. Tra cứu O(1) theo index.
+    """
+    with get_db() as con:
+        row = con.execute(
+            "SELECT uuid FROM user_handles WHERE username=?", (username,)).fetchone()
+        if row:
+            return row["uuid"]
+        new = uuid7()
+        try:
+            con.execute(
+                "INSERT INTO user_handles (uuid, username, created_at) VALUES (?,?,?)",
+                (new, username, time.time()))
+            return new
+        except sqlite3.IntegrityError:
+            # Đua ghi: thread khác vừa tạo → đọc lại
+            row = con.execute(
+                "SELECT uuid FROM user_handles WHERE username=?", (username,)).fetchone()
+            return row["uuid"] if row else new
+
+
+def username_for_handle(handle: str) -> str | None:
+    """Resolve uuid bí danh → username thật (None nếu không tồn tại)."""
+    if not handle:
+        return None
+    with get_db() as con:
+        row = con.execute(
+            "SELECT username FROM user_handles WHERE uuid=?", (handle,)).fetchone()
+    return row["username"] if row else None
 
 
 def get_setting(key: str) -> str:

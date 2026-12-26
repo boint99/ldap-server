@@ -37,7 +37,7 @@ export default function AdminLogs() {
 
   const exportCsv = () => {
     if (!logs.length) return message.info("Không có dữ liệu để xuất");
-    const header = ["id", "username", "ip", "status", "reason", "created_at"];
+    const header = ["uuid", "username", "ip", "status", "reason", "created_at"];
     const rows = logs.map((r) =>
       header.map((h) => `"${String(r[h] ?? "").replace(/"/g, '""')}"`).join(","),
     );
@@ -93,7 +93,7 @@ export default function AdminLogs() {
         </Button>
       </Space>
       <Table
-        rowKey="id"
+        rowKey="uuid"
         loading={loading}
         columns={columns}
         dataSource={logs}

@@ -84,7 +84,7 @@ export default function AdminAudit() {
 
   const exportCsv = () => {
     if (!logs.length) return message.info("Không có dữ liệu để xuất");
-    const header = ["id", "created_at", "event", "actor", "target", "ip", "status", "detail"];
+    const header = ["uuid", "created_at", "event", "actor", "target", "ip", "status", "detail"];
     const rows = logs.map((r) =>
       header.map((h) => `"${String(r[h] ?? "").replace(/"/g, '""')}"`).join(","),
     );
@@ -187,7 +187,7 @@ export default function AdminAudit() {
         <Button onClick={resetFilters}>Xóa lọc</Button>
       </Space>
       <Table
-        rowKey="id"
+        rowKey="uuid"
         loading={loading}
         columns={columns}
         dataSource={logs}

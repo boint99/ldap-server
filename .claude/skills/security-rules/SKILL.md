@@ -59,6 +59,28 @@ dù "tiện" tới đâu.
   & cố định; phiên quản lý qua `admin_sessions` (xem [[session-token]]).
 - Production: `FLASK_DEBUG=false`, không để lộ stack trace ra người dùng.
 
+## 6. Không lộ định danh nội bộ ra FE — dùng bí danh UUID v7
+
+Mọi thứ server **trả về FE làm định danh record** phải là **UUID v7**, không bao
+giờ là khóa số tuần tự (`id` AUTOINCREMENT) hay `username`/`Id` thật dùng để query.
+
+- **Vì sao:** `id` tuần tự để lộ số lượng/thứ tự và cho phép dò (IDOR). Bí danh
+  uuid chặn việc client tự đoán/giả mạo mục tiêu. UUID **v7** có timestamp → sắp
+  theo thời gian → chèn index B-tree tối ưu (vừa an toàn vừa nhanh).
+- **Mẫu đã có (`db.py`):**
+  - `uuid7()` — tự hiện thực RFC 9562 (Python 3.10 chưa có `uuid.uuid7()`).
+  - **Bí danh user ổn định**: `user_handles(uuid PK, username UNIQUE)` —
+    `handle_for_username()` trả 1 uuid/username (không phình bảng),
+    `username_for_handle()` resolve ngược. FE chỉ cầm uuid; thao tác gửi uuid,
+    server resolve → username → query AD.
+  - **Record nhật ký**: `reset_logs`/`audit_logs` có cột `uuid` (sinh khi ghi),
+    API trả `uuid` và **ẩn `id` số**.
+- **Endpoint thao tác CHỈ nhận uuid** do server cấp, **không nhận username/id tùy
+  ý** từ client (vd `admin_send_reset_link` nhận `uuid`, 400 nếu không hợp lệ).
+- **Ranh giới:** luồng *public* buộc người dùng tự nhập `username` của chính mình
+  (họ không có uuid), và token/OTP ở đó vốn là chuỗi bí mật ngẫu nhiên — không áp
+  bí danh uuid cho *input danh tính* này. Quy tắc chỉ cho dữ liệu server **trả ra**.
+
 ## Checklist nhanh trước khi giao việc
 
 - [ ] Input đã validate/sanitize (nhất là trước LDAP filter)?
@@ -66,3 +88,4 @@ dù "tiện" tới đâu.
 - [ ] Endpoint có đúng decorator quyền (`@require_admin` / `@require_internal_ip`)?
 - [ ] Thao tác thay đổi dữ liệu có kiểm tra quyền + ghi `db.log_event`?
 - [ ] Secrets vẫn chỉ nằm trong `.env`, không commit?
+- [ ] Định danh trả về FE là **uuid v7** (không phải `id` số / username thật dùng để query)? Thao tác chỉ nhận uuid do server cấp?
