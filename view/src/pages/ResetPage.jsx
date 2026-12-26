@@ -258,7 +258,7 @@ export default function ResetPage({ view = "home" }) {
   const [tokenState, setTokenState] = useState("checking");
 
   useEffect(() => {
-    document.title = "Trung Tâm Dịch Vụ CNTT";
+    document.title = "Trung Tâm hỗ trợ CNTT";
   }, []);
 
   const [username, setUsername] = useState("");
@@ -597,7 +597,7 @@ export default function ResetPage({ view = "home" }) {
   const cdStr = `${Math.floor(countdown / 60)}:${(countdown % 60).toString().padStart(2, "0")}`;
 
   const TITLES = {
-    home: "Trung Tâm Dịch Vụ CNTT",
+    home: "Trung Tâm hỗ trợ CNTT",
     change: "Đổi Mật Khẩu",
     forgot: "Quên Mật Khẩu",
     token: "Đặt Lại Mật Khẩu",
