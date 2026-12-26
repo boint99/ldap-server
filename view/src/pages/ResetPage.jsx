@@ -254,6 +254,8 @@ export default function ResetPage({ view = "home" }) {
   const tokenMode = view === "token";
   const [step, setStep] = useState(1);
   const [token, setToken] = useState("");
+  // Trạng thái kiểm tra link token: checking | valid | invalid
+  const [tokenState, setTokenState] = useState("checking");
 
   useEffect(() => {
     document.title = "Trung Tâm Dịch Vụ CNTT";
@@ -298,9 +300,11 @@ export default function ResetPage({ view = "home" }) {
     if (!t) {
       setToken("");
       setStep(3);
+      setTokenState("invalid");
       setAlert(3, "err", "Link không hợp lệ hoặc đã hết hạn");
       return;
     }
+    setTokenState("checking");
     (async () => {
       const { data } = await api.get(
         `/api/verify-reset-token?token=${encodeURIComponent(t)}`,
@@ -310,9 +314,11 @@ export default function ResetPage({ view = "home" }) {
         setUsername(data.username);
         setUserInfo({ display_name: data.display_name, mail: "" });
         setStep(3);
+        setTokenState("valid");
       } else {
         setToken("");
         setStep(3);
+        setTokenState("invalid");
         setAlert(3, "err", data.message || "Link không hợp lệ hoặc đã hết hạn");
       }
     })();
@@ -368,11 +374,13 @@ export default function ResetPage({ view = "home" }) {
   );
 
   // ── quay về màn chọn (đổi route → component remount, state tự reset) ──────
-  const goChoose = () => {
+  // opts.replace = true → thay thế entry lịch sử (Back KHÔNG quay lại trang này).
+  // Dùng cho link token hỏng/hết hạn để user không back về được link vô hiệu.
+  const goChoose = (opts) => {
     clearInterval(cdTimer.current);
     clearInterval(resendTimer.current);
     clearTimeout(lookupTimer.current);
-    navigate("/");
+    navigate("/", { replace: opts?.replace === true });
   };
 
   // ── lookup user (debounce) ───────────────────────────────────────────────
@@ -867,8 +875,34 @@ export default function ResetPage({ view = "home" }) {
           </div>
         )}
 
+        {/* ══ Token mode: đang kiểm tra link ══ */}
+        {tokenMode && tokenState === "checking" && (
+          <div className="token-checking">
+            <div className="spin" />
+            <span>Đang kiểm tra link...</span>
+          </div>
+        )}
+
+        {/* ══ Token mode: link hỏng/hết hạn → cho về trang chính ══ */}
+        {tokenMode && tokenState === "invalid" && (
+          <div className="token-invalid">
+            <Alert
+              alert={
+                alerts[3] || {
+                  type: "err",
+                  msg: "Link không hợp lệ hoặc đã hết hạn",
+                }
+              }
+            />
+            <p className="token-invalid-hint">Vui lòng quay về trang chính.</p>
+            <button className="btn" onClick={() => goChoose({ replace: true })}>
+              <span>Về trang chính</span>
+            </button>
+          </div>
+        )}
+
         {/* ══ Token mode: đặt mật khẩu mới qua link ══ */}
-        {tokenMode && (
+        {tokenMode && tokenState === "valid" && (
           <div>
             <div className="otp-sent-to">
               <svg viewBox="0 0 20 20">
