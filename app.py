@@ -1,6 +1,8 @@
 ﻿# -*- coding: utf-8 -*-
 import logging
 import re
+import secrets
+import time
 from datetime import datetime, timedelta
 from functools import wraps
 
@@ -31,6 +33,9 @@ CORS(app, supports_credentials=True, origins=AppConfig.CORS_ORIGINS)
 logging.basicConfig(level=logging.INFO,
                     format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger(__name__)
+
+# Hết phiên admin khi không hoạt động quá ngần này (idle timeout)
+ADMIN_IDLE_TIMEOUT_SECONDS = 15 * 60   # 15 phút
 
 # Khởi tạo SQLite ở cấp module để chạy cả khi `python app.py` lẫn khi waitress import `app:app`
 db.init_db()
@@ -86,16 +91,42 @@ def require_admin(f):
     @wraps(f)
     def decorated(*args, **kwargs):
         username = session.get("admin_user")
+        sid = session.get("sid")
         if not username:
             db.log_event("access.denied_auth", status="warn", ip=request.remote_addr,
                          target=request.path, detail="chưa đăng nhập")
             return jsonify({"success": False, "message": "Chưa đăng nhập"}), 401
+
+        # Đối chiếu phiên server-side: phát hiện bị thay thế (đăng nhập nơi khác)
+        sess = db.get_admin_session(username)
+        if not sess or sess["session_id"] != sid:
+            session.clear()
+            db.log_event("access.denied_auth", actor=username, status="warn",
+                         ip=request.remote_addr, target=request.path,
+                         detail="phiên không hợp lệ hoặc đã bị thay thế")
+            return jsonify({"success": False,
+                            "message": "Phiên đã kết thúc hoặc tài khoản đã đăng nhập ở nơi khác"}), 401
+
+        # Idle timeout: quá lâu không hoạt động → hủy phiên
+        if time.time() - sess["last_seen"] > ADMIN_IDLE_TIMEOUT_SECONDS:
+            db.delete_admin_session(username)
+            session.clear()
+            db.log_event("admin.session_timeout", actor=username, status="info",
+                         ip=request.remote_addr,
+                         detail=f"hết phiên do nhàn rỗi > {ADMIN_IDLE_TIMEOUT_SECONDS // 60} phút")
+            return jsonify({"success": False,
+                            "message": "Phiên hết hạn do không hoạt động, vui lòng đăng nhập lại"}), 401
+
         if _is_account_disabled(username):
+            db.delete_admin_session(username)
             session.clear()
             db.log_event("access.denied_auth", actor=username, status="warn",
                          ip=request.remote_addr, target=request.path,
                          detail="tài khoản đã bị khóa")
             return jsonify({"success": False, "message": "Tài khoản đã bị khóa"}), 403
+
+        # Còn hạn → trượt mốc nhàn rỗi
+        db.touch_admin_session(username, sid)
         return f(*args, **kwargs)
     return decorated
 
@@ -628,9 +659,9 @@ def request_reset_link():
         return jsonify({"success": False,
                         "message": "Tài khoản chưa có email, vui lòng liên hệ quản trị viên"}), 400
 
-    raw = token_store.create(user["username"], ttl_seconds=1800)
+    raw = token_store.create(user["username"], ttl_seconds=900)   # link user: 15 phút
     sent, mail_err = mailer.send_reset_link(user["mail"], user["display_name"],
-                                            _reset_link_url(raw), by_admin=False, ttl_minutes=30)
+                                            _reset_link_url(raw), by_admin=False, ttl_minutes=15)
     if not sent:
         db.log_event("reset_link.request", actor=username, target=user["username"], status="fail",
                      ip=request.remote_addr, detail=_scrub(f"gửi email lỗi: {mail_err}"))
@@ -694,8 +725,22 @@ def admin_login():
                      detail="sai thông tin hoặc không có quyền admin")
         return jsonify({"success": False, "message": "Sai thông tin đăng nhập hoặc không có quyền"}), 401
 
+    # 1 phiên/user (first-wins): nếu đã có phiên đang hoạt động (chưa quá idle) → từ chối
+    existing = db.get_admin_session(user["username"])
+    if existing and (time.time() - existing["last_seen"] <= ADMIN_IDLE_TIMEOUT_SECONDS):
+        logger.info("admin login DENIED (đã có phiên) | user=%s | ip=%s",
+                    user["username"], request.remote_addr)
+        db.log_event("admin.login", actor=user["username"], status="fail", ip=request.remote_addr,
+                     detail="tài khoản đang đăng nhập ở nơi khác (first-wins)")
+        return jsonify({"success": False,
+                        "message": "Tài khoản đang đăng nhập ở nơi khác. "
+                                   "Vui lòng đăng xuất phiên kia hoặc thử lại sau khi phiên đó hết hạn."}), 409
+
+    sid = secrets.token_urlsafe(16)
     session.permanent = True
     session["admin_user"] = user["username"]
+    session["sid"] = sid
+    db.upsert_admin_session(user["username"], sid)
     logger.info("admin login OK | user=%s | ip=%s", user["username"], request.remote_addr)
     db.log_event("admin.login", actor=user["username"], status="success", ip=request.remote_addr)
     return jsonify({"success": True, "user": {"username": user["username"],
@@ -705,6 +750,8 @@ def admin_login():
 @app.route("/api/admin/logout", methods=["POST"])
 def admin_logout():
     actor = session.get("admin_user")
+    if actor:
+        db.delete_admin_session(actor)   # giải phóng phiên để đăng nhập lại ngay
     session.clear()
     if actor:
         db.log_event("admin.logout", actor=actor, status="success", ip=request.remote_addr)
@@ -930,9 +977,9 @@ def admin_send_reset_link():
     if not user["mail"]:
         return jsonify({"success": False, "message": "Tài khoản chưa có email"}), 400
 
-    raw = token_store.create(user["username"], ttl_seconds=3600)
+    raw = token_store.create(user["username"], ttl_seconds=1800)   # link admin: 30 phút
     sent, mail_err = mailer.send_reset_link(user["mail"], user["display_name"],
-                                            _reset_link_url(raw), by_admin=True, ttl_minutes=60)
+                                            _reset_link_url(raw), by_admin=True, ttl_minutes=30)
     if not sent:
         db.log_event("reset_link.admin_send", actor=session.get("admin_user"),
                      target=user["username"], status="fail", ip=request.remote_addr,

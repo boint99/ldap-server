@@ -8,6 +8,7 @@ const EVENT_LABELS = {
   "system.startup": "Khởi động hệ thống",
   "admin.login": "Đăng nhập admin",
   "admin.logout": "Đăng xuất admin",
+  "admin.session_timeout": "Hết phiên (nhàn rỗi)",
   "access.denied_ip": "Chặn truy cập (IP)",
   "access.denied_auth": "Chặn truy cập (phiên)",
   "otp.request": "Yêu cầu OTP",

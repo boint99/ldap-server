@@ -9,6 +9,14 @@ async function parse(res) {
   } catch (_) {
     data = {};
   }
+  // Phiên admin hết hạn / bị thay thế khi đang dùng → tự chuyển về đăng nhập.
+  // (Trang đăng nhập được loại trừ để tránh vòng lặp.)
+  if (res.status === 401 && typeof window !== "undefined") {
+    const p = window.location.pathname;
+    if (p.startsWith("/admin") && p !== "/admin/login") {
+      window.location.href = "/admin/login";
+    }
+  }
   return { ok: res.ok, status: res.status, data };
 }
 

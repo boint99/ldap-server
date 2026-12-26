@@ -10,6 +10,7 @@ import datetime
 import os
 import pathlib
 import sqlite3
+import time
 
 # Đường dẫn tuyệt đối → tránh lỗi khi NSSM chạy service từ thư mục khác
 _BASE = pathlib.Path(os.getenv("BASE_DIR", pathlib.Path(__file__).parent))
@@ -91,6 +92,15 @@ def init_db() -> None:
         );
 
         CREATE INDEX IF NOT EXISTS idx_ad_users_mail ON ad_users(mail);
+
+        -- Theo dõi phiên admin phía server (để ép 1 phiên/user + hết hạn nhàn rỗi).
+        -- KHÔNG lưu mật khẩu/cookie — chỉ 1 session_id ngẫu nhiên + mốc thời gian.
+        CREATE TABLE IF NOT EXISTS admin_sessions (
+            username    TEXT PRIMARY KEY COLLATE NOCASE,
+            session_id  TEXT NOT NULL,
+            created_at  REAL NOT NULL,   -- epoch giây
+            last_seen   REAL NOT NULL    -- epoch giây (cập nhật mỗi request)
+        );
         """)
 
 
@@ -127,6 +137,40 @@ def log_reset(username: str, ip: str, status: str, reason: str | None = None) ->
     # Mirror vào nhật ký tổng hợp (phân loại đổi MK vs reset theo tiền tố lý do)
     event = "password.change" if (reason or "").startswith("đổi MK") else "password.reset"
     log_event(event, actor=username, target=username, ip=ip, status=status, detail=reason)
+
+
+# --------------------------------------------------------------------------- #
+#  Phiên admin (server-side) — ép 1 phiên/user + hết hạn do nhàn rỗi
+# --------------------------------------------------------------------------- #
+def get_admin_session(username: str) -> dict | None:
+    with get_db() as con:
+        row = con.execute(
+            "SELECT username, session_id, created_at, last_seen "
+            "FROM admin_sessions WHERE username=?", (username,)).fetchone()
+    return dict(row) if row else None
+
+
+def upsert_admin_session(username: str, session_id: str) -> None:
+    """Tạo/ghi đè phiên hiện hành của user (dùng khi đăng nhập thành công)."""
+    now = time.time()
+    with get_db() as con:
+        con.execute(
+            "INSERT OR REPLACE INTO admin_sessions (username, session_id, created_at, last_seen) "
+            "VALUES (?,?,?,?)", (username, session_id, now, now))
+
+
+def touch_admin_session(username: str, session_id: str) -> bool:
+    """Cập nhật last_seen (sliding idle). Trả về False nếu session_id không khớp."""
+    with get_db() as con:
+        cur = con.execute(
+            "UPDATE admin_sessions SET last_seen=? WHERE username=? AND session_id=?",
+            (time.time(), username, session_id))
+    return cur.rowcount > 0
+
+
+def delete_admin_session(username: str) -> None:
+    with get_db() as con:
+        con.execute("DELETE FROM admin_sessions WHERE username=?", (username,))
 
 
 def get_setting(key: str) -> str:
