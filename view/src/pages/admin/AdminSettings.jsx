@@ -19,17 +19,19 @@ import { setSettings } from "../../store/adminSlice";
 
 export default function AdminSettings() {
   const dispatch = useDispatch();
-  const [form] = Form.useForm();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [notifying, setNotifying] = useState(false);
+  const [initialValues, setInitialValues] = useState(null);
 
   useEffect(() => {
     (async () => {
       const { ok, data } = await api.get("/api/admin/settings");
       if (ok && data.success) {
         dispatch(setSettings(data.settings));
-        form.setFieldsValue({
+        // Nạp giá trị qua initialValues (Form chỉ mount sau khi load xong) —
+        // tránh gọi form.setFieldsValue khi Form chưa gắn (cảnh báo useForm).
+        setInitialValues({
           notify_enabled: data.settings.notify_enabled === "true",
           notify_days: data.settings.notify_days,
           notify_hour: Number(data.settings.notify_hour || 8),
@@ -40,7 +42,7 @@ export default function AdminSettings() {
       }
       setLoading(false);
     })();
-  }, [dispatch, form]);
+  }, [dispatch]);
 
   const onSave = async (values) => {
     setSaving(true);
@@ -74,7 +76,7 @@ export default function AdminSettings() {
 
   return (
     <Card title="Cài đặt thông báo email" style={{ maxWidth: 640 }}>
-      <Form form={form} layout="vertical" onFinish={onSave}>
+      <Form layout="vertical" onFinish={onSave} initialValues={initialValues}>
         <Form.Item
           name="notify_enabled"
           label="Tự động gửi email nhắc hết hạn"
