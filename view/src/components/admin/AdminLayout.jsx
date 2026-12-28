@@ -13,6 +13,7 @@ import { Outlet, useNavigate, useLocation } from "react-router-dom";
 import { useSelector, useDispatch } from "react-redux";
 import { api } from "../../utils/api";
 import { clearAuth } from "../../store/authSlice";
+import "../../styles/admin.css";
 
 const { Header, Sider, Content } = Layout;
 const { useBreakpoint } = Grid;
@@ -44,7 +45,7 @@ export default function AdminLayout() {
   };
 
   return (
-    <Layout style={{ minHeight: "100vh" }}>
+    <Layout style={{ height: "100vh", overflow: "hidden" }}>
       <Sider
         breakpoint="lg"
         collapsedWidth={screens.xs ? 0 : 80}
@@ -118,7 +119,15 @@ export default function AdminLayout() {
             </Button>
           </div>
         </Header>
-        <Content style={{ margin: screens.xs ? 8 : 16 }}>
+        <Content
+          style={{
+            margin: 8,
+            overflow: "auto",
+            display: "flex",
+            flexDirection: "column",
+            minHeight: 0,
+          }}
+        >
           <Outlet />
         </Content>
       </Layout>

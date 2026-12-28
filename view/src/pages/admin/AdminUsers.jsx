@@ -7,6 +7,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { api } from "../../utils/api";
 import { setUsers } from "../../store/adminSlice";
 import { statusLabel } from "../../utils/passwordExpiry";
+import { useTableScrollY } from "../../utils/useTableScrollY";
 
 export default function AdminUsers() {
   const dispatch = useDispatch();
@@ -15,6 +16,7 @@ export default function AdminUsers() {
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const [tableRef, scrollY] = useTableScrollY();
 
   const load = async () => {
     setLoading(true);
@@ -107,13 +109,24 @@ export default function AdminUsers() {
   return (
     <Card
       title="Người dùng Active Directory"
+      style={{ height: "100%", display: "flex", flexDirection: "column" }}
+      styles={{
+        body: {
+          padding: 0,
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        },
+      }}
       extra={
         <Button icon={<ReloadOutlined />} loading={refreshing} onClick={refreshCache}>
           Làm mới cache
         </Button>
       }
     >
-      <Space style={{ marginBottom: 16 }} wrap>
+      <Space style={{ margin: "12px 12px 16px" }} wrap>
         <Input
           placeholder="Tìm username / họ tên"
           prefix={<SearchOutlined />}
@@ -135,14 +148,22 @@ export default function AdminUsers() {
           ]}
         />
       </Space>
-      <Table
-        rowKey="uuid"
-        loading={loading}
-        columns={columns}
-        dataSource={filtered}
-        pagination={{ pageSize: 20, showSizeChanger: true, showTotal: (t) => `${t} user` }}
-        scroll={{ x: 800 }}
-      />
+      <div ref={tableRef} style={{ flex: 1, minHeight: 0, padding: "0 12px 12px" }}>
+        <Table
+          rowKey="uuid"
+          loading={loading}
+          columns={columns}
+          dataSource={filtered}
+          size="small"
+          pagination={{
+            pageSize: 20,
+            showSizeChanger: true,
+            pageSizeOptions: [20, 50, 100, 200],
+            showTotal: (t) => `${t} user`,
+          }}
+          scroll={{ x: 800, y: scrollY }}
+        />
+      </div>
     </Card>
   );
 }

@@ -51,6 +51,42 @@ dù "tiện" tới đâu.
 - `detail` **không chứa giá trị bí mật**. Ghi *ai / làm gì / khi nào / kết quả*,
   không ghi *bí mật là gì*.
 
+### Quy ước trang xem log (FE: `AdminLogs.jsx` = Lịch sử, `AdminAudit.jsx` = Nhật ký hệ thống)
+
+- **Mặc định hiển thị NGÀY HÔM NAY**: khi admin mở trang, bộ lọc ngày đặt sẵn
+  `[hôm nay, hôm nay]` (dùng `dayjs().startOf("day")`) → vào là thấy ngay log trong
+  ngày, không đổ hết lịch sử. Nút **"Về hôm nay"** đưa bộ lọc về mặc định này.
+- **Kích thước trang mặc định = 20** (`perPage = 20`). `pageSizeOptions` cho tăng lên.
+- **Lọc theo khoảng ngày**: dùng AntD `RangePicker` (`DatePicker.RangePicker`), gửi
+  2 tham số `from`/`to` (định dạng `YYYY-MM-DD`) lên API. Backend lọc bằng
+  `date(created_at) >= date(?)` và `<= date(?)`. Vẫn giữ tham số `date` (1 ngày) cho
+  tương thích cũ — chỉ áp dụng khi **không** có `from`/`to`.
+  - Endpoint: `GET /api/admin/logs` và `GET /api/admin/audit-logs` đều nhận
+    `from`, `to`, `page`, `per_page` (+ bộ lọc riêng: `username` / `event`,`actor`,`status`,`q`).
+- **Không để bảng tràn ra ngoài gây scroll toàn trang** — dùng **layout flexbox** +
+  đo chiều cao thật, KHÔNG dùng hằng số cứng (`calc(100vh - 330px)`) và KHÔNG đo
+  `window.innerHeight` (dễ sai do vị trí cuộn):
+  - `AdminLayout`: Layout ngoài `height: 100vh; overflow: hidden` (window không bao
+    giờ cuộn); `Content` là flex column, `overflow: auto`, `minHeight: 0`.
+  - Trang có bảng: `Card` `height: 100%` + flex column; **body** `padding: 0; flex: 1;
+    minHeight: 0; overflow: hidden; display: flex; flexDirection: column` (bỏ padding
+    mặc định của Card cho bảng to tối đa); **hàng lọc** `Space` `margin: 12px 12px 16px`
+    và **ô chứa `<Table>`** là `div` `flex: 1; minHeight: 0; padding: 0 12px 12px`
+    (căn lề thay cho padding body).
+  - `scroll={{ x, y }}` với **`y`** = hook `utils/useTableScrollY.js` đo **`clientHeight`
+    của ô chứa bảng** (chiều cao do flex cấp) − `reserve` (mặc định **96**: header cột +
+    phân trang + thanh cuộn ngang + `padding-bottom: 12px` của ô chứa), tự tính lại qua
+    `ResizeObserver` + resize.
+  - Kết quả: **thanh cuộn chỉ nằm TRONG bảng**, header cột cố định, không có scroll
+    toàn trang. Áp cho **mọi trang có bảng danh sách dài**: `AdminLogs` (Lịch sử),
+    `AdminAudit` (Nhật ký hệ thống) và `AdminUsers` (Người dùng). Trang không có bảng
+    (Dashboard thẻ thống kê, Settings form) để nguyên — tự cuộn trong `<Content>` khi cần.
+- **Lưu bộ lọc để quay lại không mất**: state lọc (khoảng ngày, event/actor/status/
+  từ khóa/username, perPage) lưu vào **localStorage** qua `utils/filterStore.js`
+  (`admin.logs.filters`, `admin.audit.filters`), khôi phục khi mở lại; lần đầu chưa có
+  → mặc định HÔM NAY. **Chỉ lưu state giao diện của bộ lọc — KHÔNG lưu kết quả log,
+  token, OTP hay bất kỳ dữ liệu nhạy cảm nào** vào localStorage.
+
 ## 5. Tuân thủ chuẩn nền tảng
 
 - **LDAPS (636), không plain LDAP.** Đổi mật khẩu phải encode UTF-16-LE trong
