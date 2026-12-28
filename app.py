@@ -803,12 +803,18 @@ def admin_logs():
     except ValueError:
         page, per_page = 1, 50
     username = request.args.get("username", "").strip()
-    date = request.args.get("date", "").strip()      # YYYY-MM-DD
+    date = request.args.get("date", "").strip()          # YYYY-MM-DD (1 ngày, tương thích cũ)
+    from_date = request.args.get("from", "").strip()     # YYYY-MM-DD (khoảng: từ ngày)
+    to_date = request.args.get("to", "").strip()         # YYYY-MM-DD (khoảng: đến ngày)
 
     where, params = [], []
     if username:
         where.append("username LIKE ?"); params.append(f"%{username}%")
-    if date:
+    if from_date:
+        where.append("date(created_at) >= date(?)"); params.append(from_date)
+    if to_date:
+        where.append("date(created_at) <= date(?)"); params.append(to_date)
+    if date and not (from_date or to_date):
         where.append("created_at LIKE ?"); params.append(f"{date}%")
     sql_where = ("WHERE " + " AND ".join(where)) if where else ""
     offset = (page - 1) * per_page
@@ -838,7 +844,9 @@ def admin_audit_logs():
     event = request.args.get("event", "").strip()
     actor = request.args.get("actor", "").strip()
     status = request.args.get("status", "").strip()
-    date = request.args.get("date", "").strip()        # YYYY-MM-DD
+    date = request.args.get("date", "").strip()        # YYYY-MM-DD (1 ngày, tương thích cũ)
+    from_date = request.args.get("from", "").strip()   # YYYY-MM-DD (khoảng: từ ngày)
+    to_date = request.args.get("to", "").strip()       # YYYY-MM-DD (khoảng: đến ngày)
     q = request.args.get("q", "").strip()              # tìm trong target/detail
 
     where, params = [], []
@@ -848,7 +856,11 @@ def admin_audit_logs():
         where.append("actor LIKE ?"); params.append(f"%{actor}%")
     if status:
         where.append("status = ?"); params.append(status)
-    if date:
+    if from_date:
+        where.append("date(created_at) >= date(?)"); params.append(from_date)
+    if to_date:
+        where.append("date(created_at) <= date(?)"); params.append(to_date)
+    if date and not (from_date or to_date):
         where.append("created_at LIKE ?"); params.append(f"{date}%")
     if q:
         where.append("(target LIKE ? OR detail LIKE ?)"); params += [f"%{q}%", f"%{q}%"]

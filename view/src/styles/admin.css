@@ -1,0 +1,7 @@
+/* Giao diện khu vực admin */
+
+/* Thu nhỏ thanh phân trang (footer) ở cuối các bảng (Lịch sử / Nhật ký / Người dùng) */
+.ant-table-pagination.ant-table-pagination {
+  margin: 0;
+  padding: 0;
+}

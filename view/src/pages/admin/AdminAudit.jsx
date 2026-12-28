@@ -1,7 +1,15 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { Card, Table, Tag, Input, DatePicker, Button, Space, Select, Tooltip, message } from "antd";
 import { SearchOutlined, DownloadOutlined, ReloadOutlined } from "@ant-design/icons";
+import dayjs from "dayjs";
 import { api } from "../../utils/api";
+import { useTableScrollY } from "../../utils/useTableScrollY";
+import { loadJSON, saveJSON } from "../../utils/filterStore";
+
+const { RangePicker } = DatePicker;
+const FMT = "YYYY-MM-DD";
+const LS_KEY = "admin.audit.filters";
+const today = () => dayjs().startOf("day");
 
 // Nhãn tiếng Việt cho mã sự kiện
 const EVENT_LABELS = {
@@ -37,13 +45,32 @@ export default function AdminAudit() {
   const [total, setTotal] = useState(0);
   const [events, setEvents] = useState([]);
   const [loading, setLoading] = useState(true);
+  // Khôi phục bộ lọc đã lưu (nếu có); lần đầu → mặc định HÔM NAY
+  const saved = useMemo(() => loadJSON(LS_KEY, null), []);
   const [page, setPage] = useState(1);
-  const [perPage, setPerPage] = useState(50);
-  const [event, setEvent] = useState("");
-  const [actor, setActor] = useState("");
-  const [status, setStatus] = useState("");
-  const [q, setQ] = useState("");
-  const [date, setDate] = useState("");
+  const [perPage, setPerPage] = useState(saved?.perPage ?? 20);
+  const [event, setEvent] = useState(saved?.event ?? "");
+  const [actor, setActor] = useState(saved?.actor ?? "");
+  const [status, setStatus] = useState(saved?.status ?? "");
+  const [q, setQ] = useState(saved?.q ?? "");
+  const [range, setRange] = useState(() =>
+    saved?.range?.[0] && saved?.range?.[1]
+      ? [dayjs(saved.range[0]), dayjs(saved.range[1])]
+      : [today(), today()],
+  );
+  const [tableRef, scrollY] = useTableScrollY();
+
+  // Lưu bộ lọc để user quay lại không mất
+  useEffect(() => {
+    saveJSON(LS_KEY, {
+      event,
+      actor,
+      status,
+      q,
+      perPage,
+      range: range?.[0] && range?.[1] ? [range[0].format(FMT), range[1].format(FMT)] : null,
+    });
+  }, [event, actor, status, q, perPage, range]);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -52,7 +79,8 @@ export default function AdminAudit() {
     if (actor.trim()) params.set("actor", actor.trim());
     if (status) params.set("status", status);
     if (q.trim()) params.set("q", q.trim());
-    if (date) params.set("date", date);
+    if (range?.[0]) params.set("from", range[0].format(FMT));
+    if (range?.[1]) params.set("to", range[1].format(FMT));
     const { ok, data } = await api.get(`/api/admin/audit-logs?${params.toString()}`);
     if (ok && data.success) {
       setLogs(data.logs);
@@ -62,7 +90,7 @@ export default function AdminAudit() {
       message.error("Không tải được nhật ký hệ thống");
     }
     setLoading(false);
-  }, [page, perPage, event, actor, status, q, date]);
+  }, [page, perPage, event, actor, status, q, range]);
 
   useEffect(() => {
     load();
@@ -78,7 +106,7 @@ export default function AdminAudit() {
     setActor("");
     setStatus("");
     setQ("");
-    setDate("");
+    setRange([today(), today()]);
     setPage(1);
   };
 
@@ -126,6 +154,17 @@ export default function AdminAudit() {
   return (
     <Card
       title="Nhật ký hệ thống"
+      style={{ height: "100%", display: "flex", flexDirection: "column" }}
+      styles={{
+        body: {
+          padding: 0,
+          flex: 1,
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+        },
+      }}
       extra={
         <Space>
           <Button icon={<ReloadOutlined />} onClick={load}>
@@ -137,7 +176,7 @@ export default function AdminAudit() {
         </Space>
       }
     >
-      <Space style={{ marginBottom: 16 }} wrap>
+      <Space style={{ margin: "12px 12px 16px" }} wrap>
         <Select
           placeholder="Loại sự kiện"
           allowClear
@@ -177,35 +216,40 @@ export default function AdminAudit() {
           onPressEnter={onSearch}
           style={{ width: 230 }}
         />
-        <DatePicker
-          placeholder="Lọc theo ngày"
-          onChange={(d) => setDate(d ? d.format("YYYY-MM-DD") : "")}
+        <RangePicker
+          format={FMT}
+          allowClear
+          value={range}
+          onChange={(v) => setRange(v || [])}
+          placeholder={["Từ ngày", "Đến ngày"]}
         />
         <Button type="primary" onClick={onSearch}>
           Lọc
         </Button>
-        <Button onClick={resetFilters}>Xóa lọc</Button>
+        <Button onClick={resetFilters}>Về hôm nay</Button>
       </Space>
-      <Table
-        rowKey="uuid"
-        loading={loading}
-        columns={columns}
-        dataSource={logs}
-        size="small"
-        pagination={{
-          current: page,
-          pageSize: perPage,
-          total,
-          showSizeChanger: true,
-          pageSizeOptions: [20, 50, 100, 200, 500],
-          showTotal: (t) => `${t} sự kiện`,
-          onChange: (p, ps) => {
-            setPage(p);
-            setPerPage(ps);
-          },
-        }}
-        scroll={{ x: 1100 }}
-      />
+      <div ref={tableRef} style={{ flex: 1, minHeight: 0, padding: "0 12px 12px" }}>
+        <Table
+          rowKey="uuid"
+          loading={loading}
+          columns={columns}
+          dataSource={logs}
+          size="small"
+          scroll={{ x: 1100, y: scrollY }}
+          pagination={{
+            current: page,
+            pageSize: perPage,
+            total,
+            showSizeChanger: true,
+            pageSizeOptions: [20, 50, 100, 200, 500],
+            showTotal: (t) => `${t} sự kiện`,
+            onChange: (p, ps) => {
+              setPage(p);
+              setPerPage(ps);
+            },
+          }}
+        />
+      </div>
     </Card>
   );
 }

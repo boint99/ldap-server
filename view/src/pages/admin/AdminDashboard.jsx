@@ -29,15 +29,17 @@ export default function AdminDashboard() {
 
   if (loading) {
     return (
-      <Row gutter={[16, 16]}>
-        {Array.from({ length: 6 }).map((_, i) => (
-          <Col xs={24} sm={12} lg={8} key={i}>
-            <Card>
-              <Skeleton active paragraph={{ rows: 1 }} />
-            </Card>
-          </Col>
-        ))}
-      </Row>
+      <div style={{ padding: "0 8px" }}>
+        <Row gutter={[16, 16]}>
+          {Array.from({ length: 6 }).map((_, i) => (
+            <Col xs={24} sm={12} lg={8} key={i}>
+              <Card>
+                <Skeleton active paragraph={{ rows: 1 }} />
+              </Card>
+            </Col>
+          ))}
+        </Row>
+      </div>
     );
   }
 
@@ -51,19 +53,21 @@ export default function AdminDashboard() {
   ];
 
   return (
-    <Row gutter={[16, 16]}>
-      {tiles.map((t) => (
-        <Col xs={24} sm={12} lg={8} key={t.title}>
-          <Card>
-            <Statistic
-              title={t.title}
-              value={t.value ?? 0}
-              prefix={<span style={{ color: t.color }}>{t.icon}</span>}
-              valueStyle={{ color: t.color }}
-            />
-          </Card>
-        </Col>
-      ))}
-    </Row>
+    <div style={{ padding: "0 8px" }}>
+      <Row gutter={[16, 16]}>
+        {tiles.map((t) => (
+          <Col xs={24} sm={12} lg={8} key={t.title}>
+            <Card>
+              <Statistic
+                title={t.title}
+                value={t.value ?? 0}
+                prefix={<span style={{ color: t.color }}>{t.icon}</span>}
+                valueStyle={{ color: t.color }}
+              />
+            </Card>
+          </Col>
+        ))}
+      </Row>
+    </div>
   );
 }
