@@ -37,6 +37,10 @@ logger = logging.getLogger(__name__)
 # Hết phiên admin khi không hoạt động quá ngần này (idle timeout)
 ADMIN_IDLE_TIMEOUT_SECONDS = 15 * 60   # 15 phút
 
+# Tái kiểm tra tài khoản với AD (còn bật? còn quyền admin?) tối đa mỗi ngần này giây
+# cho mỗi phiên — thu hồi truy cập khi user bị disable / rớt nhóm mà phiên vẫn còn.
+ADMIN_REAUTH_INTERVAL_SECONDS = 60     # 1 phút
+
 # Khởi tạo SQLite ở cấp module để chạy cả khi `python app.py` lẫn khi waitress import `app:app`
 db.init_db()
 db.log_event("system.startup", actor="system", status="info",
@@ -79,12 +83,29 @@ def require_internal_ip(f):
     return decorated
 
 
-def _is_account_disabled(username: str) -> bool:
-    """Kiểm tra cờ ACCOUNTDISABLE từ cache (không query AD)."""
-    user = db.get_cached_user(username)
-    if not user:
-        return False
-    return bool(user["uac"] & 0x0002)
+def _account_still_valid_live(username: str) -> tuple[bool, str]:
+    """Tái kiểm tra tài khoản TRỰC TIẾP với AD (không qua cache) cho phiên đang mở:
+    còn tồn tại? chưa bị khóa (ACCOUNTDISABLE)? còn quyền admin (nhóm/user)?
+
+    Trả (ok, lý do). Lỗi AD (DC chập chờn) → fail-open có cảnh báo: KHÔNG tự khóa
+    admin đang làm việc, nhưng ghi log để rà soát. Cache được đồng bộ lại khi đọc OK."""
+    try:
+        conn = _get_connection()
+        try:
+            user = _find_user(conn, username)
+            if not user:
+                return False, "tài khoản không còn tồn tại"
+            if user["uac"] & 0x0002:
+                return False, "tài khoản đã bị khóa"
+            if not ldap_service._is_authorized_admin(conn, user["username"]):
+                return False, "không còn quyền admin"
+            db.upsert_user(user)   # giữ cache nhất quán với AD
+            return True, ""
+        finally:
+            conn.unbind()
+    except Exception as exc:
+        logger.warning("re-auth AD lookup lỗi | user=%s | %s", username, exc)
+        return True, ""   # fail-open (đã log) — tránh tự khóa khi DC lỗi
 
 
 def require_admin(f):
@@ -117,13 +138,19 @@ def require_admin(f):
             return jsonify({"success": False,
                             "message": "Phiên hết hạn do không hoạt động, vui lòng đăng nhập lại"}), 401
 
-        if _is_account_disabled(username):
-            db.delete_admin_session(username)
-            session.clear()
-            db.log_event("access.denied_auth", actor=username, status="warn",
-                         ip=request.remote_addr, target=request.path,
-                         detail="tài khoản đã bị khóa")
-            return jsonify({"success": False, "message": "Tài khoản đã bị khóa"}), 403
+        # Tái kiểm tra với AD (throttle): thu hồi phiên nếu user bị disable / rớt quyền
+        now = time.time()
+        if now - session.get("last_auth_check", 0) > ADMIN_REAUTH_INTERVAL_SECONDS:
+            ok, reason = _account_still_valid_live(username)
+            if not ok:
+                db.delete_admin_session(username)
+                session.clear()
+                db.log_event("access.denied_auth", actor=username, status="warn",
+                             ip=request.remote_addr, target=request.path,
+                             detail=f"thu hồi truy cập: {reason}")
+                return jsonify({"success": False,
+                                "message": f"Truy cập đã bị thu hồi ({reason}). Vui lòng đăng nhập lại."}), 403
+            session["last_auth_check"] = now
 
         # Còn hạn → trượt mốc nhàn rỗi
         db.touch_admin_session(username, sid)
@@ -740,6 +767,7 @@ def admin_login():
     session.permanent = True
     session["admin_user"] = user["username"]
     session["sid"] = sid
+    session["last_auth_check"] = time.time()   # vừa xác thực → hoãn tái kiểm tra 1 chu kỳ
     db.upsert_admin_session(user["username"], sid)
     logger.info("admin login OK | user=%s | ip=%s", user["username"], request.remote_addr)
     db.log_event("admin.login", actor=user["username"], status="success", ip=request.remote_addr)

@@ -39,7 +39,14 @@ dù "tiện" tới đâu.
 - Mọi endpoint quản trị phải sau `@require_admin`; mọi endpoint nội bộ sau
   `@require_internal_ip`. Không tạo đường vòng bỏ qua decorator.
 - **Không thêm/xóa/sửa/reset** bất kỳ user AD nào nếu request chưa qua kiểm tra
-  quyền phù hợp. Mỗi request bảo vệ còn phải tái kiểm tra tài khoản (còn bị khóa?).
+  quyền phù hợp.
+- **Tái kiểm tra tài khoản với AD cho phiên đang mở** (thu hồi khi bị disable / rớt
+  nhóm admin mà phiên vẫn còn): `require_admin` gọi `_account_still_valid_live()` —
+  query AD **TRỰC TIẾP, không qua cache** (cache có thể cũ) để xác nhận còn tồn tại +
+  chưa bị `ACCOUNTDISABLE` + còn `_is_authorized_admin`. Có **throttle**
+  (`ADMIN_REAUTH_INTERVAL_SECONDS`, mặc định 60s, mốc `session["last_auth_check"]`)
+  để không query AD mỗi request. Lỗi AD → **fail-open có log** (`logger.warning`),
+  không tự khóa admin khi DC chập chờn. Không được dựa vào cache cho quyết định thu hồi.
 - **Không gửi email reset / OTP** nếu chưa xác thực được danh tính người yêu cầu
   theo luồng đã định (OTP qua email AD, hoặc link có token hết hạn).
 
