@@ -196,6 +196,12 @@ body,
 .public-page .fg {
   margin-bottom: 18px;
 }
+.public-page .field-hint {
+  margin: 6px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
 .public-page label {
   display: block;
   font-size: 0.85rem;

@@ -22,6 +22,22 @@ Tool web nội bộ để tự phục vụ reset mật khẩu Active Directory q
 
 **GitHub:** https://github.com/boint99/ldap-server.git
 
+### Quy ước định danh (username) — QUAN TRỌNG
+
+- **`username` = phần LOCAL của email cá nhân** (phần TRƯỚC dấu `@`, KHÔNG gồm
+  `@domain`). Vd email `nguyenvana@vienthongact.vn` → username là `nguyenvana`.
+- **Luôn gợi ý điều này cho người dùng** ở mọi nơi họ nhập username (trang public
+  reset, form đăng nhập) và trong email gửi đi — đã có `USERNAME_HINT` trong
+  `email_templates.py`. Mục tiêu: user khỏi nhập nhầm cả `@...`.
+- Backend vẫn tra cứu AD theo `sAMAccountName` = chuỗi username này.
+
+### Email — tách template khỏi logic gửi
+
+- `mailer.py` CHỈ lo SMTP (kết nối/login/sendmail). Nội dung + subject nằm ở
+  `email_templates.py`, mỗi hàm trả `(subject, html)`: `otp()`, `reset_link()`,
+  `expiry_reminder()`, khung chung `wrap()`.
+- Giữ nguyên tắc bảo mật: KHÔNG log/lưu nội dung email (OTP/link chỉ trong mail gửi đi).
+
 ## Cấu trúc thư mục (hiện tại)
 
 ```
@@ -29,7 +45,8 @@ ldap-server/              ← root project (không còn subfolder ldap/)
 ├── app.py                # Flask API — tất cả endpoint
 ├── config.py             # Đọc .env → AppConfig, LDAPConfig
 ├── otp_store.py          # OTP in-memory, check()/verify()/generate()
-├── mailer.py             # Gửi email OTP qua SMTP
+├── mailer.py             # Logic gửi SMTP (kết nối/login/sendmail)
+├── email_templates.py    # Template HTML + subject của email (TÁCH khỏi mailer)
 ├── index.html            # Giao diện 3 bước (single HTML)
 ├── images/
 │   ├── logo.png

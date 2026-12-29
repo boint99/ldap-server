@@ -57,6 +57,7 @@ export default function AdminLogin() {
             name="username"
             label="Tên đăng nhập"
             rules={[{ required: true, message: "Nhập tên đăng nhập" }]}
+            extra="Là phần trước dấu @ trong email cá nhân (không gồm @...)."
           >
             <Input prefix={<UserOutlined />} placeholder="vd: admin" autoComplete="username" />
           </Form.Item>

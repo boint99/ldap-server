@@ -690,6 +690,10 @@ export default function ResetPage({ view = "home" }) {
                       onChange={(e) => onUsernameChange(e.target.value)}
                     />
                   </div>
+                  <p className="field-hint">
+                    Tên đăng nhập là phần trước dấu <b>@</b> trong email cá nhân
+                    (không gồm <b>@...</b>).
+                  </p>
                   <UserChip />
                 </div>
 
@@ -820,6 +824,10 @@ export default function ResetPage({ view = "home" }) {
                   onChange={(e) => onUsernameChange(e.target.value)}
                 />
               </div>
+              <p className="field-hint">
+                Tên đăng nhập là phần trước dấu <b>@</b> trong email cá nhân
+                (không gồm <b>@...</b>).
+              </p>
               <UserChip />
             </div>
 
