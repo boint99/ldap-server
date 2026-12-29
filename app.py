@@ -285,11 +285,24 @@ _BIND_ERROR_MESSAGES = {
 }
 
 
-def _bind_error_message(result_message: str) -> str:
-    """Trích sub-code (vd 'data 52e') từ thông báo lỗi bind của AD → câu tiếng Việt."""
+def _bind_subcode(result_message: str) -> str:
+    """Trích sub-code (vd '52e' từ 'data 52e') trong thông báo lỗi bind của AD."""
     m = re.search(r"data\s+([0-9a-fA-F]+)", result_message or "")
-    code = m.group(1).lower() if m else ""
-    return _BIND_ERROR_MESSAGES.get(code, "Mật khẩu hiện tại không đúng")
+    return m.group(1).lower() if m else ""
+
+
+def _bind_error_message(result_message: str) -> str:
+    """Sub-code lỗi bind → câu tiếng Việt (mặc định: sai mật khẩu)."""
+    return _BIND_ERROR_MESSAGES.get(_bind_subcode(result_message), "Mật khẩu hiện tại không đúng")
+
+
+# Tài khoản AD đã bị vô hiệu hóa (cờ ACCOUNTDISABLE) — thông báo chung cho user
+_DISABLED_MSG = "Tài khoản đã bị vô hiệu hóa, vui lòng liên hệ quản trị viên."
+
+
+def _is_disabled(user: dict) -> bool:
+    """True nếu user AD đang bị vô hiệu hóa (userAccountControl & ACCOUNTDISABLE)."""
+    return bool(user and (user.get("uac", 0) & 0x0002))
 
 
 # Thông báo chung khi bị CHÍNH SÁCH AD từ chối (không lộ chi tiết kỹ thuật cho user)
@@ -348,6 +361,11 @@ def _reset_for_username(username: str, new_password: str, ip: str) -> tuple[dict
             conn.unbind()
             return {"success": False, "message": f"Không tìm thấy user: {username}"}, 404
         db.upsert_user(user)
+
+        if _is_disabled(user):
+            conn.unbind()
+            db.log_reset(username, ip, "fail", reason="tài khoản đã bị vô hiệu hóa")
+            return {"success": False, "message": _DISABLED_MSG}, 403
 
         pw_error = _validate_password(new_password, username, user["mail"],
                                      user["display_name"], _effective_min_length())
@@ -447,6 +465,11 @@ def send_otp():
                      ip=request.remote_addr, detail="không tìm thấy user")
         return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
 
+    if _is_disabled(user):
+        db.log_event("otp.request", actor=username, target=user["username"], status="fail",
+                     ip=request.remote_addr, detail="tài khoản đã bị vô hiệu hóa")
+        return jsonify({"success": False, "message": _DISABLED_MSG}), 403
+
     email = user["mail"]
     if not email:
         db.log_event("otp.request", actor=username, target=username, status="fail",
@@ -519,6 +542,11 @@ def reset_password():
             conn.unbind()
             return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
         db.upsert_user(user)   # refresh cache với dữ liệu mới nhất
+
+        if _is_disabled(user):
+            conn.unbind()
+            db.log_reset(username, request.remote_addr, "fail", reason="tài khoản đã bị vô hiệu hóa")
+            return jsonify({"success": False, "message": _DISABLED_MSG}), 403
 
         pw_error = _validate_password(
             new_password, username, user["mail"], user["display_name"],
@@ -680,6 +708,10 @@ def request_reset_link():
         db.log_event("reset_link.request", actor=username, target=username, status="fail",
                      ip=request.remote_addr, detail="không tìm thấy user")
         return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
+    if _is_disabled(user):
+        db.log_event("reset_link.request", actor=username, target=user["username"], status="fail",
+                     ip=request.remote_addr, detail="tài khoản đã bị vô hiệu hóa")
+        return jsonify({"success": False, "message": _DISABLED_MSG}), 403
     if not user["mail"]:
         db.log_event("reset_link.request", actor=username, target=user["username"], status="fail",
                      ip=request.remote_addr, detail="tài khoản chưa có email")
@@ -746,11 +778,25 @@ def admin_login():
     if not username or not password:
         return jsonify({"success": False, "message": "Thiếu tên đăng nhập hoặc mật khẩu"}), 400
 
-    user = ldap_service.authenticate_admin(username, password)
+    user, err = ldap_service.authenticate_admin(username, password)
     if not user:
+        # Phân loại lý do để báo đúng cho admin. Chỉ nêu rõ các trạng thái cần người
+        # dùng hành động (vô hiệu hóa / bị khóa / MK hết hạn) — còn sai mật khẩu /
+        # không tồn tại giữ chung chung để KHÔNG lộ tài khoản nào có thật.
+        code = _bind_subcode(err) if err and err != "unauthorized" else ""
+        if err == "unauthorized":
+            msg = "Tài khoản không có quyền quản trị"
+        elif code == "533":
+            msg = _DISABLED_MSG
+        elif code == "775":
+            msg = "Tài khoản đang bị khóa (đăng nhập sai quá nhiều lần)"
+        elif code in ("532", "773"):
+            msg = "Mật khẩu đã hết hạn hoặc cần đổi — vui lòng dùng chức năng Quên mật khẩu"
+        else:
+            msg = "Sai thông tin đăng nhập hoặc không có quyền"
         db.log_event("admin.login", actor=username, status="fail", ip=request.remote_addr,
-                     detail="sai thông tin hoặc không có quyền admin")
-        return jsonify({"success": False, "message": "Sai thông tin đăng nhập hoặc không có quyền"}), 401
+                     detail=msg)
+        return jsonify({"success": False, "message": msg}), 401
 
     # 1 phiên/user (first-wins): nếu đã có phiên đang hoạt động (chưa quá idle) → từ chối
     existing = db.get_admin_session(user["username"])
@@ -1023,6 +1069,12 @@ def admin_send_reset_link():
 
     if not user:
         return jsonify({"success": False, "message": f"Không tìm thấy user: {username}"}), 404
+    if _is_disabled(user):
+        db.log_event("reset_link.admin_send", actor=session.get("admin_user"),
+                     target=user["username"], status="fail", ip=request.remote_addr,
+                     detail="tài khoản đã bị vô hiệu hóa")
+        return jsonify({"success": False,
+                        "message": "Tài khoản đã bị vô hiệu hóa — không thể gửi link đổi mật khẩu."}), 403
     if not user["mail"]:
         return jsonify({"success": False, "message": "Tài khoản chưa có email"}), 400
 

@@ -49,6 +49,16 @@ dù "tiện" tới đâu.
   không tự khóa admin khi DC chập chờn. Không được dựa vào cache cho quyết định thu hồi.
 - **Không gửi email reset / OTP** nếu chưa xác thực được danh tính người yêu cầu
   theo luồng đã định (OTP qua email AD, hoặc link có token hết hạn).
+- **Chặn sớm tài khoản bị vô hiệu hóa (ACCOUNTDISABLE)** ở MỌI luồng quên/đổi MK:
+  `send-otp`, `request-reset-link`, `reset-password`, `reset-with-token`
+  (`_reset_for_username`) và `admin/send-reset-link` đều gọi `_is_disabled(user)` —
+  nếu bị vô hiệu hóa thì **không gửi OTP/link, không reset**, trả `_DISABLED_MSG` +
+  ghi log. Reset cho tài khoản disabled là vô nghĩa (vẫn không đăng nhập được). Bật
+  lại tài khoản chỉ làm thủ công trên DC (`Enable-ADAccount`) — app không tự bật.
+- **Đăng nhập admin phải báo đúng lý do có thể hành động** (vô hiệu hóa / bị khóa /
+  MK hết hạn) qua sub-code bind của AD (`_bind_subcode`: 533/775/532/773), NHƯNG
+  **sai mật khẩu / không tồn tại giữ thông báo CHUNG CHUNG** để không lộ tài khoản
+  nào có thật (chống dò user). `authenticate_admin` trả `(user, lý_do)` để caller phân loại.
 
 ## 4. Ghi nhật ký để rà soát — nhưng sạch
 

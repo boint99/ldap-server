@@ -192,7 +192,12 @@ def _is_authorized_admin(conn: Connection, sam: str) -> bool:
 
 def authenticate_admin(username: str, password: str):
     """Bind LDAP bằng chính credentials của admin + kiểm tra quyền (group/user).
-       Trả về dict user nếu hợp lệ, None nếu sai mật khẩu hoặc không có quyền."""
+
+    Trả về (user_dict, None) nếu hợp lệ; (None, lý_do) nếu không:
+      - lý_do = chuỗi lỗi bind của AD (chứa 'data 533/775/52e...') khi bind thất bại
+        → caller phân loại để báo đúng (vô hiệu hóa / bị khóa / sai mật khẩu);
+      - lý_do = 'unauthorized' khi bind OK nhưng không đủ quyền admin;
+      - lý_do = None khi không tìm thấy user sau khi bind."""
     safe = re.sub(r"[\\*()\x00/]", "", username)
     upn = username if "@" in username else f"{safe}@{LDAPConfig.DOMAIN}"
     tls = Tls(validate=LDAPConfig.ssl_context())
@@ -202,23 +207,23 @@ def authenticate_admin(username: str, password: str):
         conn = Connection(server, upn, password, auto_bind=True)   # sai mật khẩu → raise
     except Exception as exc:
         logger.info("admin login FAIL | user=%s | %s", username, exc)
-        return None
+        return None, str(exc)
 
     try:
         conn.search(LDAPConfig.BASE_DN, f"(sAMAccountName={safe})",
                     attributes=["sAMAccountName", "displayName", "mail"])
         if not conn.entries:
-            return None
+            return None, None
         e = conn.entries[0]
         real_sam = str(e.sAMAccountName) if e.sAMAccountName else safe
         if not _is_authorized_admin(conn, real_sam):
             logger.info("admin login DENIED (khong du quyen) | user=%s", username)
-            return None
+            return None, "unauthorized"
         return {
             "username":     real_sam,
             "display_name": str(e.displayName) if e.displayName else real_sam,
             "mail":         str(e.mail) if e.mail else "",
-        }
+        }, None
     finally:
         conn.unbind()
 
