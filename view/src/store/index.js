@@ -7,4 +7,7 @@ export const store = configureStore({
     auth: authReducer,
     admin: adminReducer,
   },
+  // Chỉ bật Redux DevTools ở DEV. Ở bản build production (import.meta.env.DEV = false)
+  // sẽ TẮT hẳn → không để lộ toàn bộ store (danh sách user, log, stats) qua extension.
+  devTools: import.meta.env.DEV,
 });
