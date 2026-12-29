@@ -598,8 +598,8 @@ export default function ResetPage({ view = "home" }) {
 
   const TITLES = {
     home: "Trung Tâm Hỗ Trợ CNTT",
-    change: "Đổi Mật Khẩu",
-    forgot: "Quên Mật Khẩu",
+    change: "Đổi Mật Khẩu máy tính",
+    forgot: "Quên Mật Khẩu máy tính",
     token: "Đặt Lại Mật Khẩu",
   };
   const pageTitle = TITLES[view] || TITLES.home;
@@ -644,7 +644,7 @@ export default function ResetPage({ view = "home" }) {
                   <KeyIcon />
                 </span>
                 <span>
-                  <span className="mc-title">Đổi mật khẩu</span>
+                  <span className="mc-title">Đổi mật khẩu máy tính</span>
                   <span className="mc-desc">
                     Bạn còn nhớ mật khẩu hiện tại và muốn đổi mật khẩu mới
                   </span>
@@ -659,7 +659,7 @@ export default function ResetPage({ view = "home" }) {
                   <MailKeyIcon />
                 </span>
                 <span>
-                  <span className="mc-title">Quên mật khẩu</span>
+                  <span className="mc-title">Quên mật khẩu máy tính</span>
                   <span className="mc-desc">
                     Xác thực qua OTP hoặc nhận link đặt lại qua email
                   </span>
