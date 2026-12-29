@@ -26,9 +26,10 @@ Tool web nội bộ để tự phục vụ reset mật khẩu Active Directory q
 
 - **`username` = phần LOCAL của email cá nhân** (phần TRƯỚC dấu `@`, KHÔNG gồm
   `@domain`). Vd email `nguyenvana@vienthongact.vn` → username là `nguyenvana`.
-- **Luôn gợi ý điều này cho người dùng** ở mọi nơi họ nhập username (trang public
-  reset, form đăng nhập) và trong email gửi đi — đã có `USERNAME_HINT` trong
-  `email_templates.py`. Mục tiêu: user khỏi nhập nhầm cả `@...`.
+- **Gợi ý cho người dùng cuối** ở nơi họ nhập username trên **trang public reset**
+  (`ResetPage.jsx`, class `.field-hint`) và trong **email gửi đi** (`USERNAME_HINT`
+  trong `email_templates.py`). Mục tiêu: user khỏi nhập nhầm cả `@...`. KHÔNG hiện ở
+  trang đăng nhập admin (admin đã biết tài khoản của mình).
 - Backend vẫn tra cứu AD theo `sAMAccountName` = chuỗi username này.
 
 ### Email — tách template khỏi logic gửi
@@ -79,12 +80,47 @@ ldap-server/              ← root project (không còn subfolder ldap/)
 
 ```
 GET  /api/health                     → ping
-GET  /api/check-user?username=X      → tìm user AD (displayName, mail, has_email)
+GET  /api/check-user?username=X      → tìm user AD (format lồng, xem dưới)
 POST /api/send-otp    {username}     → gửi OTP đến email AD của user
 POST /api/verify-otp  {username,otp} → check OTP (không tiêu thụ)
 POST /api/reset-password {username,otp,new_password} → verify OTP + reset
 GET  /api/otp-status?username=X      → seconds còn lại của OTP
 ```
+
+### Format response `/api/check-user` (dạng LỒNG — dễ mở rộng về sau)
+
+Cấu trúc `success` + `source` + `message` + `data.<đối_tượng>` (thay cờ phẳng cũ
+`exists/has_email`). Mục đích: sau này thêm nguồn / loại đối tượng khác mà không phá
+cấu trúc. Quy ước: **`success = true` chỉ khi tra cứu OK và CÓ user**; không tìm
+thấy / thiếu tham số / lỗi LDAP → `success: false` + `data: {}` + `message` mô tả.
+
+```jsonc
+// Tìm thấy — HTTP 200:
+{
+  "success": true,
+  "source": "active_directory",
+  "message": "OK",
+  "data": {
+    "domain_user": {
+      "exists": true,
+      "display_name": "Luu Minh Triet",
+      "username": "trietlm1",              // = sAMAccountName
+      "email": "trietlm1@vienthongact.vn",
+      "department": "IT",
+      "title": "IT Support",
+      "enabled": true                      // not (uac & ACCOUNTDISABLE)
+    }
+  }
+}
+// Không tìm thấy — HTTP 404:
+{ "success": false, "source": "active_directory", "message": "User not found", "data": {} }
+// Thiếu username — HTTP 400 / Lỗi LDAP — HTTP 500: như trên, message tương ứng, data {}
+```
+
+- Backend: `check_user` query **live** (`_find_user`) để có `department`/`title`/
+  `enabled` mới nhất; `_find_user` đã thêm attribute `department`, `title`.
+- FE kiểm `data.success` + đọc `data.data.domain_user` (xem `ResetPage.jsx` →
+  `lookupUser`). **Khi đổi format API phải sửa luôn FE** kẻo vỡ luồng nhập username.
 
 ### LDAP — điểm quan trọng
 

@@ -169,7 +169,8 @@ def _find_user(conn: Connection, username: str) -> dict | None:
     safe_username = re.sub(r"[\\*()\x00/]", "", username)
     conn.search(LDAPConfig.BASE_DN, f"(sAMAccountName={safe_username})",
                 attributes=["sAMAccountName", "distinguishedName", "displayName",
-                            "mail", "userAccountControl", "pwdLastSet"])
+                            "mail", "userAccountControl", "pwdLastSet",
+                            "department", "title"])
     if not conn.entries:
         return None
     entry = conn.entries[0]
@@ -180,6 +181,8 @@ def _find_user(conn: Connection, username: str) -> dict | None:
         "mail":          str(entry.mail) if entry.mail else "",
         "uac":           int(entry.userAccountControl.value) if entry.userAccountControl else 0,
         "pwd_last_set":  _raw_filetime(entry.pwdLastSet),
+        "department":    str(entry.department) if entry.department else "",
+        "title":         str(entry.title) if entry.title else "",
     }
 
 
@@ -431,18 +434,37 @@ def health():
 @app.route("/api/check-user", methods=["GET"])
 @require_internal_ip
 def check_user():
+    # Hàm dựng response theo contract chuẩn: success + source + message + data
+    def _resp(success, message, data=None, http=200):
+        return jsonify({"success": success, "source": "active_directory",
+                        "message": message, "data": data or {}}), http
+
     username = request.args.get("username", "").strip()
     if not username:
-        return jsonify({"exists": False, "message": "Thiếu username"}), 400
+        return _resp(False, "Thiếu username", http=400)
     try:
-        user = _lookup_user(username)
-        if user:
-            return jsonify({"exists": True, "display_name": user["display_name"],
-                            "mail": user["mail"], "has_email": bool(user["mail"])})
-        return jsonify({"exists": False})
+        conn = _get_connection()
+        user = _find_user(conn, username)   # query live để có department/title/enabled mới nhất
+        conn.unbind()
     except Exception as exc:
         logger.error("check-user error: %s", exc)
-        return jsonify({"exists": False, "message": "Lỗi kết nối LDAP"}), 500
+        return _resp(False, "Lỗi kết nối LDAP", http=500)
+
+    if not user:
+        return _resp(False, "User not found", http=404)
+
+    db.upsert_user(user)   # đồng bộ cache
+    domain_user = {
+        "exists":       True,
+        "display_name": user["display_name"],
+        "username":     user["username"],
+        "email":        user["mail"],
+        "department":   user.get("department", ""),
+        "title":        user.get("title", ""),
+        "enabled":      not bool(user["uac"] & 0x0002),
+    }
+    # Format lồng (source + data.domain_user) để dễ mở rộng về sau
+    return _resp(True, "OK", {"domain_user": domain_user})
 
 
 @app.route("/api/send-otp", methods=["POST"])

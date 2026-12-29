@@ -401,11 +401,14 @@ export default function ResetPage({ view = "home" }) {
       const { data } = await api.get(
         `/api/check-user?username=${encodeURIComponent(un)}`,
       );
-      if (data.exists && data.has_email) {
-        setUserInfo({ display_name: data.display_name, mail: data.mail });
+      // Contract: { success, source, message, data: { domain_user? } }
+      // success=false (không tìm thấy / lỗi) → data rỗng → báo "không tồn tại".
+      const du = (data?.success && data?.data?.domain_user) || {};
+      if (du.exists && du.email) {
+        setUserInfo({ display_name: du.display_name, mail: du.email });
         setCanSend(true);
-      } else if (data.exists && !data.has_email) {
-        setUserInfo({ display_name: data.display_name, mail: "" });
+      } else if (du.exists && !du.email) {
+        setUserInfo({ display_name: du.display_name, mail: "" });
         if (view === "forgot")
           setAlert(
             1,
