@@ -14,3 +14,18 @@
   overflow-y: auto !important;
   scrollbar-gutter: stable;
 }
+
+/* Chữ menu điều hướng bên trái (Sider dark): trắng #ffffff cho mục chưa chọn
+   (mặc định AntD để rgba(255,255,255,.65) hơi mờ). Mục đang chọn giữ nền primary. */
+.ant-menu-dark .ant-menu-item,
+.ant-menu-dark .ant-menu-item .anticon,
+.ant-menu-dark .ant-menu-item a {
+  color: #ffffff;
+}
+
+/* Hover nhẹ nhưng rõ: nền Sider rất tối nên dùng lớp sáng đậm hơn (không áp cho
+   mục đang chọn). !important để không bị hover mặc định của AntD đè. */
+.ant-menu-dark .ant-menu-item:not(.ant-menu-item-selected):hover {
+  background-color: rgba(255, 255, 255, 0.24) !important;
+  transition: background-color 0.2s ease;
+}

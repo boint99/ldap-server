@@ -67,7 +67,9 @@ export default function AdminLayout() {
         >
           <img src="/images/logo.png" alt="logo" style={{ height: 28 }} />
           {!collapsed && (
-            <span style={{ fontSize: 13, lineHeight: 1.25 }}>CNTT - Quản Trị Hệ Thống</span>
+            <span style={{ fontSize: 13, lineHeight: 1.25 }}>
+              CNTT - Quản Trị Hệ Thống
+            </span>
           )}
         </div>
         <Menu
