@@ -5,3 +5,12 @@
   margin: 0;
   padding: 0;
 }
+
+/* Thân bảng: CHỈ hiện thanh cuộn dọc khi dữ liệu THỰC SỰ tràn.
+   Mặc định AntD (khi có cuộn ngang + scroll.y) ép overflow-y: scroll → luôn hiện
+   track rỗng dù ít dòng. Đổi về auto; vẫn chừa gutter ổn định để header cột khớp
+   với thân bảng khi thanh cuộn xuất hiện/biến mất. */
+.ant-table-body {
+  overflow-y: auto !important;
+  scrollbar-gutter: stable;
+}
