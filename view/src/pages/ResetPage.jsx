@@ -625,7 +625,7 @@ export default function ResetPage({ view = "home" }) {
     <div className="public-page">
       <div className="card">
         <div className="hdr">
-          <img src="/images/logo.png" alt="ACT Logo" className="logo" />
+          <img src="/images/logo-black.png" alt="ACT Logo" className="logo" />
           <div>
             <h1>{pageTitle}</h1>
           </div>

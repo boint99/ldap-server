@@ -46,7 +46,7 @@ export default function AdminLogin() {
     >
       <Card style={{ width: "100%", maxWidth: 380, boxShadow: "0 8px 40px rgba(0,0,0,0.12)" }}>
         <div style={{ textAlign: "center", marginBottom: 24 }}>
-          <img src="/images/logo.png" alt="logo" style={{ height: 44 }} />
+          <img src="/images/logo-black.png" alt="logo" style={{ height: 44 }} />
           <Typography.Title level={4} style={{ marginTop: 12, marginBottom: 0 }}>
             CNTT - Quản Trị Hệ Thống
           </Typography.Title>

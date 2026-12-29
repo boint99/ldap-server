@@ -65,7 +65,7 @@ export default function AdminLayout() {
             fontWeight: 700,
           }}
         >
-          <img src="/images/logo.png" alt="logo" style={{ height: 28 }} />
+          <img src="/images/logo-white.png" alt="logo" style={{ height: 28 }} />
           {!collapsed && (
             <span style={{ fontSize: 13, lineHeight: 1.25 }}>
               CNTT - Quản Trị Hệ Thống
