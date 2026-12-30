@@ -9,7 +9,9 @@ import { useTableScrollY } from "../../utils/useTableScrollY";
 import { loadJSON, saveJSON } from "../../utils/filterStore";
 
 const { RangePicker } = DatePicker;
-const FMT = "YYYY-MM-DD";
+const FMT = "YYYY-MM-DD";            // format gửi API + lưu localStorage (ISO — không đổi)
+const DISPLAY = "DD-MM-YYYY";       // format hiển thị cho người dùng
+const DISPLAY_DT = "DD-MM-YYYY HH:mm:ss";
 const LS_KEY = "admin.logs.filters";
 const today = () => dayjs().startOf("day");
 
@@ -83,7 +85,8 @@ export default function AdminLogs() {
   };
 
   const columns = [
-    { title: "Thời gian", dataIndex: "created_at", key: "created_at", width: 180 },
+    { title: "Thời gian", dataIndex: "created_at", key: "created_at", width: 180,
+      render: (v) => (v ? dayjs(v).format(DISPLAY_DT) : "—") },
     { title: "Username", dataIndex: "username", key: "username", width: 200 },
     { title: "IP", dataIndex: "ip", key: "ip", width: 140 },
     {
@@ -133,7 +136,7 @@ export default function AdminLogs() {
           style={{ width: 220 }}
         />
         <RangePicker
-          format={FMT}
+          format={DISPLAY}
           allowClear
           value={range}
           onChange={(v) => setRange(v || [])}

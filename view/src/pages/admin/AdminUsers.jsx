@@ -3,6 +3,7 @@ import {
   Card, Table, Tag, Input, Select, Button, Space, Popconfirm, message, Tooltip,
 } from "antd";
 import { ReloadOutlined, MailOutlined, SearchOutlined } from "@ant-design/icons";
+import dayjs from "dayjs";
 import { useDispatch, useSelector } from "react-redux";
 import { api } from "../../utils/api";
 import { setUsers } from "../../store/adminSlice";
@@ -90,7 +91,8 @@ export default function AdminUsers() {
         return <Tag color={s.color}>{s.text}</Tag>;
       },
     },
-    { title: "Ngày hết hạn", dataIndex: "expiry_date", key: "expiry_date", render: (v) => v || "—" },
+    { title: "Ngày hết hạn", dataIndex: "expiry_date", key: "expiry_date",
+      render: (v) => (v ? dayjs(v).format("DD-MM-YYYY") : "—") },
     {
       title: "Hành động",
       key: "action",

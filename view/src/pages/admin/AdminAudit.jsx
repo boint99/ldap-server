@@ -7,7 +7,9 @@ import { useTableScrollY } from "../../utils/useTableScrollY";
 import { loadJSON, saveJSON } from "../../utils/filterStore";
 
 const { RangePicker } = DatePicker;
-const FMT = "YYYY-MM-DD";
+const FMT = "YYYY-MM-DD";            // format gửi API + lưu localStorage (ISO — không đổi)
+const DISPLAY = "DD-MM-YYYY";       // format hiển thị cho người dùng
+const DISPLAY_DT = "DD-MM-YYYY HH:mm:ss";
 const LS_KEY = "admin.audit.filters";
 const today = () => dayjs().startOf("day");
 
@@ -127,7 +129,8 @@ export default function AdminAudit() {
   };
 
   const columns = [
-    { title: "Thời gian", dataIndex: "created_at", key: "created_at", width: 170, fixed: "left" },
+    { title: "Thời gian", dataIndex: "created_at", key: "created_at", width: 170, fixed: "left",
+      render: (v) => (v ? dayjs(v).format(DISPLAY_DT) : "—") },
     {
       title: "Sự kiện",
       dataIndex: "event",
@@ -217,7 +220,7 @@ export default function AdminAudit() {
           style={{ width: 230 }}
         />
         <RangePicker
-          format={FMT}
+          format={DISPLAY}
           allowClear
           value={range}
           onChange={(v) => setRange(v || [])}
