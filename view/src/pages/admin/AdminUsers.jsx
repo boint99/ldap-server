@@ -16,6 +16,8 @@ export default function AdminUsers() {
   const [refreshing, setRefreshing] = useState(false);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
   const [tableRef, scrollY] = useTableScrollY();
 
   const load = async () => {
@@ -29,6 +31,11 @@ export default function AdminUsers() {
   useEffect(() => {
     load();
   }, []); // eslint-disable-line
+
+  // Đổi tìm kiếm / bộ lọc → quay về trang 1
+  useEffect(() => {
+    setPage(1);
+  }, [search, filter]);
 
   const refreshCache = async () => {
     setRefreshing(true);
@@ -156,10 +163,15 @@ export default function AdminUsers() {
           dataSource={filtered}
           size="small"
           pagination={{
-            pageSize: 20,
+            current: page,
+            pageSize,
             showSizeChanger: true,
             pageSizeOptions: [20, 50, 100, 200],
             showTotal: (t) => `${t} user`,
+            onChange: (p, ps) => {
+              setPage(ps !== pageSize ? 1 : p); // đổi pageSize → về trang 1
+              setPageSize(ps);
+            },
           }}
           scroll={{ x: 800, y: scrollY }}
         />
