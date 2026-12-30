@@ -2,8 +2,8 @@
 """Lưu token đổi mật khẩu qua link (in-memory, có hết hạn).
 
 Chỉ lưu SHA-256 của token, không lưu raw token. Dùng cho:
-  - 11a: user tự yêu cầu link đổi mật khẩu (TTL 30 phút)
-  - 11b: admin gửi link đổi mật khẩu cho user (TTL 60 phút)
+  - 11a: user tự yêu cầu link đổi mật khẩu (TTL 15 phút)
+  - 11b: admin gửi link đổi mật khẩu cho user (TTL 30 phút)
 """
 import hashlib
 import secrets

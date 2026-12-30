@@ -2,7 +2,7 @@
 setlocal EnableDelayedExpansion
 
 :: ==============================================================
-::  start.bat - Khoi dong Flask app voi bien moi truong tu .env
+::  start.bat - Khoi dong FastAPI app (uvicorn) voi bien tu .env
 ::  NSSM goi file nay khi start/restart service
 :: ==============================================================
 
@@ -50,7 +50,8 @@ if not defined PYTHON_EXE (
 echo [%DATE% %TIME%] Python: %PYTHON_EXE% >> "%LOG_DIR%\startup.log"
 echo [%DATE% %TIME%] FLASK_PORT: %FLASK_PORT% >> "%LOG_DIR%\startup.log"
 
-:: Chay waitress - APP_DIR la root project (khong con subfolder ldap)
+:: Chay uvicorn (ASGI) - APP_DIR la root project
+:: BAT BUOC 1 worker: otp_store/token_store la in-memory + 1 scheduler duy nhat
 cd /d "%BASE_DIR%"
-echo [%DATE% %TIME%] Starting waitress on 0.0.0.0:%FLASK_PORT% >> "%LOG_DIR%\startup.log"
-"%PYTHON_EXE%" -m waitress --host=0.0.0.0 --port=%FLASK_PORT% --threads=4 app:app
+echo [%DATE% %TIME%] Starting uvicorn on 0.0.0.0:%FLASK_PORT% >> "%LOG_DIR%\startup.log"
+"%PYTHON_EXE%" -m uvicorn src.app:app --host 0.0.0.0 --port %FLASK_PORT% --workers 1

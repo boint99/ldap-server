@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """Template HTML + tiêu đề (subject) cho email gửi đi — TÁCH khỏi logic SMTP.
 
-`mailer.py` chỉ lo kết nối & gửi SMTP; module này lo NỘI DUNG hiển thị. Mỗi hàm
-trả về `(subject, html_body)` để `mailer` dựng và gửi.
+`services/mailer.py` chỉ lo kết nối & gửi SMTP; module này lo NỘI DUNG hiển thị.
+Mỗi hàm trả về `(subject, html_body)` để `mailer` dựng và gửi.
 
 Nguyên tắc bảo mật (xem skill security-rules):
 - KHÔNG log, KHÔNG lưu nội dung email. OTP/link chỉ xuất hiện trong email gửi tới

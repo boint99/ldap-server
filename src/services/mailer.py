@@ -1,3 +1,8 @@
+# -*- coding: utf-8 -*-
+"""Gửi email qua SMTP. CHỈ lo kết nối/login/sendmail — nội dung ở templates/emails.py.
+
+Nguyên tắc bảo mật: KHÔNG log/lưu nội dung email (OTP/link/email người nhận).
+"""
 import logging
 import os
 import smtplib
@@ -6,7 +11,7 @@ from email.mime.text import MIMEText
 
 from dotenv import load_dotenv
 
-import email_templates as tpl
+from src.templates import emails as tpl
 
 load_dotenv()
 

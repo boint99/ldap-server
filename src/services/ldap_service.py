@@ -1,17 +1,20 @@
 # -*- coding: utf-8 -*-
-"""Đồng bộ toàn bộ user AD vào cache SQLite (bảng ad_users).
+"""Lớp LDAP tập trung: kết nối (đọc/reset), tra cứu user, reset mật khẩu,
+đồng bộ cache, đọc chính sách domain, xác thực admin.
 
-Mục đích: tránh query LDAP nhiều lần. Các luồng đọc (check-user, send-otp,
-danh sách admin) đọc từ cache; chỉ sync lại định kỳ hoặc khi cần.
+Tách 2 tài khoản dịch vụ theo least-privilege:
+  - READ  (LDAP_READ_DN):  bind + tra cứu + đọc policy (không cần quyền ghi).
+  - RESET (LDAP_RESET_DN): chỉ MODIFY unicodePwd (quyền "Reset Password").
 """
 import datetime
 import logging
 import re
 
-from ldap3 import ALL, Connection, Server, Tls
+from ldap3 import (ALL, MODIFY_REPLACE, Connection, Server, Tls)
 
-import db
-from config import LDAPConfig
+from src.core import database as db
+from src.core.config import LDAPConfig
+from src.core.security import encode_pw
 
 logger = logging.getLogger(__name__)
 
@@ -27,15 +30,120 @@ _USER_FILTER = "(&(objectCategory=person)(objectClass=user)(sAMAccountName=*))"
 _ATTRS = ["sAMAccountName", "distinguishedName", "displayName",
           "mail", "userAccountControl", "pwdLastSet"]
 
+# Attribute đầy đủ cho tra cứu 1 user (thêm department/title cho check-user)
+_FIND_ATTRS = ["sAMAccountName", "distinguishedName", "displayName", "mail",
+               "userAccountControl", "pwdLastSet", "department", "title"]
 
-def _get_connection() -> Connection:
-    """Kết nối bằng tài khoản dịch vụ CHỈ-ĐỌC (sync cache + đọc policy)."""
+
+# --------------------------------------------------------------------------- #
+#  Kết nối
+# --------------------------------------------------------------------------- #
+def get_connection() -> Connection:
+    """Kết nối bằng tài khoản dịch vụ CHỈ-ĐỌC (bind + tra cứu + đọc policy)."""
     tls = Tls(validate=LDAPConfig.ssl_context())
     server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
                     use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=ALL)
     return Connection(server, LDAPConfig.READ_DN, LDAPConfig.READ_PASSWORD, auto_bind=True)
 
 
+def get_reset_connection() -> Connection:
+    """Kết nối bằng tài khoản dịch vụ CHỈ-RESET — chỉ dùng cho MODIFY unicodePwd.
+
+    Tách khỏi tài khoản đọc để áp least-privilege: account này chỉ cần quyền
+    'Reset Password' (+ ghi pwdLastSet) trên OU chứa user, không cần đọc gì.
+    get_info=None vì MODIFY bằng bytes thô không cần schema."""
+    tls = Tls(validate=LDAPConfig.ssl_context())
+    server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
+                    use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=None)
+    return Connection(server, LDAPConfig.RESET_DN, LDAPConfig.RESET_PASSWORD, auto_bind=True)
+
+
+# --------------------------------------------------------------------------- #
+#  Tra cứu 1 user
+# --------------------------------------------------------------------------- #
+def _raw_filetime(attr) -> int:
+    """Lấy FILETIME nguyên thủy (ldap3 có thể format pwdLastSet thành datetime)."""
+    try:
+        return int(attr.raw_values[0])
+    except (AttributeError, IndexError, ValueError, TypeError):
+        return 0
+
+
+def find_user(conn: Connection, username: str) -> dict | None:
+    safe_username = re.sub(r"[\\*()\x00/]", "", username)
+    conn.search(LDAPConfig.BASE_DN, f"(sAMAccountName={safe_username})",
+                attributes=_FIND_ATTRS)
+    if not conn.entries:
+        return None
+    entry = conn.entries[0]
+    return {
+        "username":      str(entry.sAMAccountName) if entry.sAMAccountName else username,
+        "dn":            str(entry.distinguishedName),
+        "display_name":  str(entry.displayName) if entry.displayName else username,
+        "mail":          str(entry.mail) if entry.mail else "",
+        "uac":           int(entry.userAccountControl.value) if entry.userAccountControl else 0,
+        "pwd_last_set":  _raw_filetime(entry.pwdLastSet),
+        "department":    str(entry.department) if entry.department else "",
+        "title":         str(entry.title) if entry.title else "",
+    }
+
+
+def lookup_user(username: str) -> dict | None:
+    """Đọc user từ cache trước; miss thì query AD 1 lần rồi nạp vào cache."""
+    cached = db.get_cached_user(username)
+    if cached:
+        return cached
+    conn = get_connection()
+    user = find_user(conn, username)
+    conn.unbind()
+    if user:
+        db.upsert_user(user)
+    return user
+
+
+# --------------------------------------------------------------------------- #
+#  Reset mật khẩu (admin) bằng tài khoản dịch vụ CHỈ-RESET
+# --------------------------------------------------------------------------- #
+def reset_ad_password(user_dn: str, new_password: str) -> tuple[bool, dict]:
+    """Reset MK (admin) bằng tài khoản dịch vụ CHỈ-RESET. Tự mở & đóng kết nối.
+
+    Trả (ok, ldap_result) — tách kết nối reset khỏi kết nối đọc để least-privilege."""
+    conn = get_reset_connection()
+    try:
+        ok = conn.modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [encode_pw(new_password)])]})
+        return ok, dict(conn.result)
+    finally:
+        conn.unbind()
+
+
+def account_still_valid_live(username: str) -> tuple[bool, str]:
+    """Tái kiểm tra tài khoản TRỰC TIẾP với AD (không qua cache) cho phiên đang mở:
+    còn tồn tại? chưa bị khóa (ACCOUNTDISABLE)? còn quyền admin (nhóm/user)?
+
+    Trả (ok, lý do). Lỗi AD (DC chập chờn) → fail-open có cảnh báo: KHÔNG tự khóa
+    admin đang làm việc, nhưng ghi log để rà soát. Cache được đồng bộ lại khi đọc OK."""
+    try:
+        conn = get_connection()
+        try:
+            user = find_user(conn, username)
+            if not user:
+                return False, "tài khoản không còn tồn tại"
+            if user["uac"] & UAC_ACCOUNTDISABLE:
+                return False, "tài khoản đã bị khóa"
+            if not _is_authorized_admin(conn, user["username"]):
+                return False, "không còn quyền admin"
+            db.upsert_user(user)   # giữ cache nhất quán với AD
+            return True, ""
+        finally:
+            conn.unbind()
+    except Exception as exc:
+        logger.warning("re-auth AD lookup lỗi | user=%s | %s", username, exc)
+        return True, ""   # fail-open (đã log) — tránh tự khóa khi DC lỗi
+
+
+# --------------------------------------------------------------------------- #
+#  Đồng bộ toàn bộ user AD vào cache
+# --------------------------------------------------------------------------- #
 def fetch_all_users(conn: Connection) -> list[dict]:
     """Phân trang (AD giới hạn 1000/query) → trả về list tất cả user."""
     entries = conn.extend.standard.paged_search(
@@ -98,15 +206,9 @@ def _to_int(val) -> int:
         return 0
 
 
-def get_max_password_age(conn: Connection) -> int:
-    """maxPwdAge của domain là FILETIME ÂM. Trả về số ngày, 0 = không giới hạn."""
-    conn.search(LDAPConfig.BASE_DN, "(objectClass=domainDNS)",
-                attributes=["maxPwdAge"], search_scope="BASE")
-    if not conn.entries:
-        return 0
-    return _filetime_to_days(_raw_int(conn.entries[0], "maxPwdAge"))
-
-
+# --------------------------------------------------------------------------- #
+#  Chính sách mật khẩu domain
+# --------------------------------------------------------------------------- #
 # Sentinel "never" của AD cho maxPwdAge/minPwdAge (0x8000000000000000)
 _FILETIME_NEVER = -0x8000000000000000
 # bit DOMAIN_PASSWORD_COMPLEX trong pwdProperties
@@ -128,6 +230,15 @@ def _filetime_to_days(raw: int) -> int:
     if not raw or raw == _FILETIME_NEVER:
         return 0
     return abs(raw) // 10_000_000 // 86400
+
+
+def get_max_password_age(conn: Connection) -> int:
+    """maxPwdAge của domain là FILETIME ÂM. Trả về số ngày, 0 = không giới hạn."""
+    conn.search(LDAPConfig.BASE_DN, "(objectClass=domainDNS)",
+                attributes=["maxPwdAge"], search_scope="BASE")
+    if not conn.entries:
+        return 0
+    return _filetime_to_days(_raw_int(conn.entries[0], "maxPwdAge"))
 
 
 def get_domain_policy(conn: Connection) -> dict:
@@ -166,6 +277,9 @@ def calc_expiry(pwd_last_set: int, max_age_days: int, uac: int = 0):
     return "active", (changed + datetime.timedelta(days=max_age_days)).date()
 
 
+# --------------------------------------------------------------------------- #
+#  Xác thực admin (bind bằng chính credentials của người đăng nhập)
+# --------------------------------------------------------------------------- #
 # OID matching rule "in chain" → khớp cả group lồng nhau (nested membership)
 _LDAP_MATCHING_RULE_IN_CHAIN = "1.2.840.113556.1.4.1941"
 
@@ -234,7 +348,7 @@ def refresh_cache() -> int:
 
     Non-fatal: nếu AD lỗi, ghi warning và trả -1 (caller tự fallback)."""
     try:
-        conn = _get_connection()
+        conn = get_connection()
         users = fetch_all_users(conn)
         policy = get_domain_policy(conn)
         conn.unbind()

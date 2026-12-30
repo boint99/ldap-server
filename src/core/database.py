@@ -13,8 +13,10 @@ import sqlite3
 import time
 import uuid
 
-# Đường dẫn tuyệt đối → tránh lỗi khi NSSM chạy service từ thư mục khác
-_BASE = pathlib.Path(os.getenv("BASE_DIR", pathlib.Path(__file__).parent))
+# Đường dẫn tuyệt đối → tránh lỗi khi NSSM chạy service từ thư mục khác.
+# File này nằm ở src/core/database.py → gốc project là parents[2].
+_PROJECT_ROOT = pathlib.Path(__file__).resolve().parents[2]
+_BASE = pathlib.Path(os.getenv("BASE_DIR", _PROJECT_ROOT))
 DB_PATH = _BASE / "data" / "app.db"
 
 SETTING_DEFAULTS = {
@@ -29,7 +31,7 @@ def get_db() -> sqlite3.Connection:
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(DB_PATH, check_same_thread=False)
     con.row_factory = sqlite3.Row
-    con.execute("PRAGMA journal_mode=WAL")   # an toàn khi nhiều thread (waitress) đọc/ghi
+    con.execute("PRAGMA journal_mode=WAL")   # an toàn khi nhiều thread (uvicorn) đọc/ghi
     con.execute("PRAGMA foreign_keys=ON")
     return con
 
@@ -323,7 +325,7 @@ def _row_to_user(row: sqlite3.Row) -> dict:
 
 
 def upsert_user(user: dict) -> None:
-    """Thêm/cập nhật 1 user trong cache. `user` là dict từ _find_user."""
+    """Thêm/cập nhật 1 user trong cache. `user` là dict từ find_user."""
     with get_db() as con:
         con.execute(
             """INSERT INTO ad_users (username, dn, display_name, mail, uac, pwd_last_set, synced_at)

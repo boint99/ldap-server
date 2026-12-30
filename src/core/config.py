@@ -1,3 +1,4 @@
+# -*- coding: utf-8 -*-
 import os
 import ssl
 from dotenv import load_dotenv
@@ -23,7 +24,7 @@ class LDAPConfig:
     # Account CHỈ-ĐỌC: bind + tra cứu user + đọc policy (không cần quyền ghi).
     READ_DN = os.getenv("LDAP_READ_DN", "") or ADMIN_DN
     READ_PASSWORD = os.getenv("LDAP_READ_PASSWORD", "") or ADMIN_PASSWORD
-    # Account CHỈ-RESET: chỉ cần quyền "Reset Password" (+ ghi pwdLastSet) trên OU user.
+    # Account CHỉ-RESET: chỉ cần quyền "Reset Password" (+ ghi pwdLastSet) trên OU user.
     RESET_DN = os.getenv("LDAP_RESET_DN", "") or ADMIN_DN
     RESET_PASSWORD = os.getenv("LDAP_RESET_PASSWORD", "") or ADMIN_PASSWORD
     USE_SSL = os.getenv("LDAP_USE_SSL", "true").lower() == "true"

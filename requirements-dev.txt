@@ -1,0 +1,4 @@
+# Phụ thuộc chỉ dùng cho test (không cần trên production)
+-r requirements.txt
+pytest==9.2.0
+httpx==0.29.0

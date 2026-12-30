@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""APScheduler chạy nền trong Flask — gửi email nhắc hết hạn mật khẩu.
+"""APScheduler chạy nền — gửi email nhắc hết hạn mật khẩu.
 
 Lịch mặc định: 08:00 hàng ngày, nhắc khi còn 14 / 7 / 1 ngày (cấu hình trong settings).
 """
@@ -8,9 +8,8 @@ import logging
 
 from apscheduler.schedulers.background import BackgroundScheduler
 
-import db
-import ldap_service
-import mailer
+from src.core import database as db
+from src.services import ldap_service, mailer
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +59,7 @@ def _daily_job() -> None:
                  detail=f"job hàng ngày: gửi {sent} email nhắc hạn")
 
 
-def start_scheduler(app=None) -> BackgroundScheduler:
+def start_scheduler() -> BackgroundScheduler:
     hour = int(db.get_setting("notify_hour") or 8)
     scheduler = BackgroundScheduler(timezone="Asia/Ho_Chi_Minh")
     scheduler.add_job(_daily_job, trigger="cron", hour=hour, minute=0,

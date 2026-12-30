@@ -54,19 +54,19 @@ if (-not (Test-Path $PYTHON_EXE)) {
 $pyVer = & $PYTHON_EXE --version 2>&1
 Write-Ok "Python: $pyVer tai $PYTHON_EXE"
 
-& $PYTHON_EXE -c "import waitress" 2>&1 | Out-Null
+& $PYTHON_EXE -c "import uvicorn" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Write-Warn "waitress chua cai - dang cai..."
-    & $PYTHON_EXE -m pip install waitress
+    Write-Warn "uvicorn chua cai - dang cai..."
+    & $PYTHON_EXE -m pip install -r "$BASE_DIR\requirements.txt"
 }
-Write-Ok "waitress san sang"
+Write-Ok "uvicorn san sang"
 
-& $PYTHON_EXE -c "import flask" 2>&1 | Out-Null
+& $PYTHON_EXE -c "import fastapi" 2>&1 | Out-Null
 if ($LASTEXITCODE -ne 0) {
-    Write-Warn "flask chua cai - dang cai..."
-    & $PYTHON_EXE -m pip install flask flask-cors ldap3 python-dotenv waitress
+    Write-Warn "fastapi chua cai - dang cai..."
+    & $PYTHON_EXE -m pip install -r "$BASE_DIR\requirements.txt"
 }
-Write-Ok "flask san sang"
+Write-Ok "fastapi san sang"
 
 if (-not (Test-Path $ENV_FILE)) {
     Write-Fail "Khong tim thay .env tai: $ENV_FILE"
@@ -120,9 +120,10 @@ if (-not (Test-Path $LOG_DIR)) {
     New-Item -ItemType Directory -Path $LOG_DIR -Force | Out-Null
 }
 
-# Chay Python truc tiep voi waitress
+# Chay Python truc tiep voi uvicorn (ASGI). BAT BUOC 1 worker:
+# otp_store/token_store la in-memory + chi 1 scheduler duy nhat.
 & $NSSM_EXE install $SERVICE_NAME $PYTHON_EXE
-& $NSSM_EXE set $SERVICE_NAME AppParameters "-m waitress --host=$HOST_SERVER --port=$FLASK_PORT --threads=4 app:app"
+& $NSSM_EXE set $SERVICE_NAME AppParameters "-m uvicorn src.app:app --host $HOST_SERVER --port $FLASK_PORT --workers 1"
 & $NSSM_EXE set $SERVICE_NAME AppDirectory $BASE_DIR
 & $NSSM_EXE set $SERVICE_NAME DisplayName "AD Password Reset Service"
 & $NSSM_EXE set $SERVICE_NAME Description "Self-service AD password reset - ACT Telecommunications"
@@ -152,9 +153,9 @@ if ($svc.Status -eq 'Running') {
 
 try {
     $resp = Invoke-WebRequest -Uri "http://$HOST_SERVER:$FLASK_PORT/api/health" -UseBasicParsing -TimeoutSec 10
-    Write-Ok "Flask phan hoi OK: $($resp.StatusCode)"
+    Write-Ok "Backend phan hoi OK: $($resp.StatusCode)"
 } catch {
-    Write-Warn "Flask chua phan hoi - kiem tra sau: curl http://$HOST_SERVER:$FLASK_PORT/api/health"
+    Write-Warn "Backend chua phan hoi - kiem tra sau: curl http://$HOST_SERVER:$FLASK_PORT/api/health"
 }
 
 # ==============================================================================
@@ -234,7 +235,8 @@ Write-Host "============================================================" -Foreg
 Write-Host "  Cai dat hoan tat!" -ForegroundColor Green
 Write-Host "============================================================" -ForegroundColor Green
 Write-Host "  Truy cap:        http://$HOST_SERVER"                        -ForegroundColor White
-Write-Host "  Kiem tra Flask:  curl http://$HOST_SERVER:$FLASK_PORT/api/health" -ForegroundColor White
+Write-Host "  Kiem tra API:    curl http://$HOST_SERVER:$FLASK_PORT/api/health" -ForegroundColor White
+Write-Host "  Swagger docs:    http://$HOST_SERVER:$FLASK_PORT/docs"            -ForegroundColor White
 Write-Host "  Xem log:         $LOG_DIR\"                                 -ForegroundColor White
 Write-Host "  Quan ly service: .\manage_service.ps1 status"              -ForegroundColor White
 Write-Host ""
