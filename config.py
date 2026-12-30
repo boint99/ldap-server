@@ -16,8 +16,16 @@ class LDAPConfig:
     SERVER = os.getenv("LDAP_SERVER", "ldaps://localhost")
     PORT = int(os.getenv("LDAP_PORT", 636))
     BASE_DN = os.getenv("LDAP_BASE_DN", "DC=company,DC=local")
+    # Tài khoản dịch vụ "tổng" (giữ để tương thích ngược + làm fallback)
     ADMIN_DN = os.getenv("LDAP_ADMIN_DN", "")
     ADMIN_PASSWORD = os.getenv("LDAP_ADMIN_PASSWORD", "")
+    # --- Tách 2 vai theo least-privilege ---
+    # Account CHỈ-ĐỌC: bind + tra cứu user + đọc policy (không cần quyền ghi).
+    READ_DN = os.getenv("LDAP_READ_DN", "") or ADMIN_DN
+    READ_PASSWORD = os.getenv("LDAP_READ_PASSWORD", "") or ADMIN_PASSWORD
+    # Account CHỈ-RESET: chỉ cần quyền "Reset Password" (+ ghi pwdLastSet) trên OU user.
+    RESET_DN = os.getenv("LDAP_RESET_DN", "") or ADMIN_DN
+    RESET_PASSWORD = os.getenv("LDAP_RESET_PASSWORD", "") or ADMIN_PASSWORD
     USE_SSL = os.getenv("LDAP_USE_SSL", "true").lower() == "true"
     VERIFY_CERT = os.getenv("LDAP_VERIFY_CERT", "true").lower() == "true"
     # Domain dùng để bind admin bằng UPN (username@domain)

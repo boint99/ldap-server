@@ -159,10 +159,23 @@ def require_admin(f):
 
 
 def _get_connection() -> Connection:
+    """Kết nối bằng tài khoản dịch vụ CHỈ-ĐỌC (bind + tra cứu + đọc policy)."""
     tls = Tls(validate=LDAPConfig.ssl_context())
     server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
                     use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=ALL)
-    return Connection(server, LDAPConfig.ADMIN_DN, LDAPConfig.ADMIN_PASSWORD, auto_bind=True)
+    return Connection(server, LDAPConfig.READ_DN, LDAPConfig.READ_PASSWORD, auto_bind=True)
+
+
+def _get_reset_connection() -> Connection:
+    """Kết nối bằng tài khoản dịch vụ CHỈ-RESET — chỉ dùng cho MODIFY unicodePwd.
+
+    Tách khỏi tài khoản đọc để áp least-privilege: account này chỉ cần quyền
+    'Reset Password' (+ ghi pwdLastSet) trên OU chứa user, không cần đọc gì.
+    get_info=None vì MODIFY bằng bytes thô không cần schema."""
+    tls = Tls(validate=LDAPConfig.ssl_context())
+    server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
+                    use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=None)
+    return Connection(server, LDAPConfig.RESET_DN, LDAPConfig.RESET_PASSWORD, auto_bind=True)
 
 
 def _find_user(conn: Connection, username: str) -> dict | None:
@@ -265,9 +278,16 @@ def _validate_password(password: str, username: str,
     return None
 
 
-def _reset_ad_password(conn: Connection, user_dn: str, new_password: str) -> bool:
-    unicode_pass = f'"{new_password}"'.encode("utf-16-le")
-    return conn.modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [unicode_pass])]})
+def _reset_ad_password(user_dn: str, new_password: str) -> tuple[bool, dict]:
+    """Reset MK (admin) bằng tài khoản dịch vụ CHỈ-RESET. Tự mở & đóng kết nối.
+
+    Trả (ok, ldap_result) — tách kết nối reset khỏi kết nối đọc để least-privilege."""
+    conn = _get_reset_connection()
+    try:
+        ok = conn.modify(user_dn, {"unicodePwd": [(MODIFY_REPLACE, [_encode_pw(new_password)])]})
+        return ok, dict(conn.result)
+    finally:
+        conn.unbind()
 
 
 def _encode_pw(pw: str) -> bytes:
@@ -377,9 +397,9 @@ def _reset_for_username(username: str, new_password: str, ip: str) -> tuple[dict
             db.log_reset(username, ip, "fail", reason=pw_error)
             return {"success": False, "message": pw_error}, 400
 
-        success = _reset_ad_password(conn, user["dn"], new_password)
-        ldap_result = dict(conn.result)
-        conn.unbind()
+        user_dn = user["dn"]
+        conn.unbind()                                  # xong phần ĐỌC
+        success, ldap_result = _reset_ad_password(user_dn, new_password)  # GHI = account reset
 
         if success:
             logger.info("Password reset SUCCESS | user=%s | ip=%s", username, ip)
@@ -578,9 +598,9 @@ def reset_password():
             db.log_reset(username, request.remote_addr, "fail", reason=pw_error)
             return jsonify({"success": False, "message": pw_error}), 400
 
-        success = _reset_ad_password(conn, user["dn"], new_password)
-        ldap_result = dict(conn.result)
-        conn.unbind()
+        user_dn = user["dn"]
+        conn.unbind()                                  # xong phần ĐỌC
+        success, ldap_result = _reset_ad_password(user_dn, new_password)  # GHI = account reset
 
         if success:
             logger.info("Password reset SUCCESS | user=%s | ip=%s",
@@ -1127,7 +1147,8 @@ def _check_ldap_on_startup() -> None:
         logger.info("Kết nối LDAPS thành công — dịch vụ sẵn sàng")
     except Exception as exc:
         logger.critical("Không thể kết nối LDAPS: %s", exc)
-        logger.critical("Kiểm tra lại LDAP_SERVER, LDAP_PORT, LDAP_ADMIN_DN, LDAP_ADMIN_PASSWORD trong .env")
+        logger.critical("Kiểm tra lại LDAP_SERVER, LDAP_PORT, LDAP_READ_DN/LDAP_READ_PASSWORD "
+                        "(hoặc LDAP_ADMIN_DN/LDAP_ADMIN_PASSWORD) trong .env")
         raise SystemExit(1)
 
 

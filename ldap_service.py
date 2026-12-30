@@ -29,10 +29,11 @@ _ATTRS = ["sAMAccountName", "distinguishedName", "displayName",
 
 
 def _get_connection() -> Connection:
+    """Kết nối bằng tài khoản dịch vụ CHỈ-ĐỌC (sync cache + đọc policy)."""
     tls = Tls(validate=LDAPConfig.ssl_context())
     server = Server(LDAPConfig.SERVER, port=LDAPConfig.PORT,
                     use_ssl=LDAPConfig.USE_SSL, tls=tls, get_info=ALL)
-    return Connection(server, LDAPConfig.ADMIN_DN, LDAPConfig.ADMIN_PASSWORD, auto_bind=True)
+    return Connection(server, LDAPConfig.READ_DN, LDAPConfig.READ_PASSWORD, auto_bind=True)
 
 
 def fetch_all_users(conn: Connection) -> list[dict]:
