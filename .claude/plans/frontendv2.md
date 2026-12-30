@@ -282,7 +282,7 @@ POST /api/admin/send-reset-link  { username }  → tạo token + gửi email + g
 **Nội dung email (admin-initiated):**
 
 ```
-Chủ đề: IT Helpdesk — Yêu cầu đổi mật khẩu
+Chủ đề: Yêu cầu đổi mật khẩu
 
 Xin chào [displayName],
 
